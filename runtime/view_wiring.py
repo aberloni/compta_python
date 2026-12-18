@@ -37,8 +37,8 @@ wiring = Wiring()
 wired_years = {w.date.year for w in wiring.wires}
 known_uids  = {c.uid for c in db.clients}
 
-known_wires   = [w for w in sorted(wiring.wires, key=lambda x: x.date) if w.client_uid in known_uids]
-unknown_wires = [w for w in sorted(wiring.wires, key=lambda x: x.date) if w.client_uid not in known_uids]
+known_wires   = [w for w in sorted(wiring.wires, key=lambda x: x.date, reverse=True) if w.client_uid in known_uids]
+unknown_wires = [w for w in sorted(wiring.wires, key=lambda x: x.date, reverse=True) if w.client_uid not in known_uids]
 
 # bills from wired years
 bills = []
@@ -46,7 +46,7 @@ for p in db.projects:
     for b in p.bills:
         if b.getDatetime().year in wired_years:
             bills.append((p, b))
-bills.sort(key=lambda x: x[1].uid)
+bills.sort(key=lambda x: x[1].uid, reverse=True)  # newest first
 
 # ─── build payment map from explicit bill associations ────────────────────────
 # paid_by_fuid[fuid] = payments it received (its share of each wire, see wiring.py)
@@ -65,7 +65,7 @@ def card(label, value, cls=""):
 
 # ─── table 1 : virements reçus ────────────────────────────────────────────────
 
-all_bill_fuids = sorted({(b.getFullUid() or b.uid) for p in db.projects for b in p.bills})
+all_bill_fuids = sorted({(b.getFullUid() or b.uid) for p in db.projects for b in p.bills}, reverse=True)
 bill_fuids_datalist = "".join(f'<option value="{fuid}">' for fuid in all_bill_fuids)
 
 # share of each wire given to each of its bills, shown as a tooltip when a
@@ -222,7 +222,7 @@ add_wire_form = f"""
 
 unknown_section = f"""
 <h2>Virements hors clients connus</h2>
-<table data-default-sort="0:asc">
+<table data-default-sort="0:desc">
   <thead>{th("Date", "UID reçu", "Montant")}</thead>
   <tbody>{unknown_rows}</tbody>
 </table>""" if unknown_wires else ""
@@ -408,7 +408,7 @@ body_content = f"""
 {add_wire_form}
 
 <h2>Virements reçus</h2>
-<table data-default-sort="0:asc">
+<table data-default-sort="0:desc">
   <thead>{th("Date", "Client", "Montant TTC", "Facture(s)")}</thead>
   <tbody>{wire_rows}</tbody>
 </table>
@@ -416,7 +416,7 @@ body_content = f"""
 <script>{RELOAD_SCRIPT}</script>
 
 <h2>Factures</h2>
-<table data-default-sort="1:asc">
+<table data-default-sort="1:desc">
   <thead>{th("#", "Date émise", "Client", "Projet", "HT", "TTC", "Reçu", "Restant", "Statut")}</thead>
   <tbody>{bill_rows}</tbody>
 </table>

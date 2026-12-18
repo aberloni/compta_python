@@ -42,7 +42,7 @@ for p in db.projects:
     for b in p.bills:
         all_bills.append((p, b))
 
-all_bills.sort(key=lambda x: x[1].uid)
+all_bills.sort(key=lambda x: x[1].uid, reverse=True)  # newest first
 
 # paid_by_fuid[fuid] = payments it received, its share of each wire (same matching as
 # wiring.py / tva.py: a bill counts as paid once its wires cover its TTC,
@@ -161,7 +161,7 @@ def render_tab(bills_slice, year=None):
 
     # by month
     month_rows = ""
-    for m in sorted(by_month):
+    for m in sorted(by_month, reverse=True):
         d = by_month[m]
         month_rows += f"""<tr>
           <td>{m}</td>
@@ -277,19 +277,19 @@ def render_tab(bills_slice, year=None):
     {payment_html}
 
     <h2 class="unpaid-title">Factures non payées</h2>
-    <table class="unpaid-table" data-default-sort="1:asc">
+    <table class="unpaid-table" data-default-sort="1:desc">
       <thead>{th("ID", "Date facture", "Période", "Client", "Projet", "Jours", "Taux", "HT", "TTC", "Payée le")}</thead>
       <tbody>{unpaid_rows or '<tr><td colspan="10" class="empty">Aucune facture en attente</td></tr>'}</tbody>
     </table>
 
     <h2>Factures payées</h2>
-    <table data-default-sort="1:asc">
+    <table data-default-sort="1:desc">
       <thead>{th("ID", "Date facture", "Période", "Client", "Projet", "Jours", "Taux", "HT", "TTC", "Payée le")}</thead>
       <tbody>{paid_rows or '<tr><td colspan="10" class="empty">Aucune facture payée</td></tr>'}</tbody>
     </table>
 
     <h2>Par mois</h2>
-    <table data-default-sort="0:asc">
+    <table data-default-sort="0:desc">
       <thead>{th("Mois", "Jours", "HT", "TTC")}</thead>
       <tbody>{month_rows or '<tr><td colspan="4" class="empty">—</td></tr>'}</tbody>
     </table>
@@ -337,7 +337,7 @@ def render_unbilled(year=None, billed_days=0.0):
         taux = p.getTaux(unbilled[-1].date)  # taux at latest unbilled task
         estimated_ht = days * taux
 
-        months_str = ", ".join(sorted({t.date.strftime("%Y-%m") for t in unbilled}))
+        months_str = ", ".join(sorted({t.date.strftime("%Y-%m") for t in unbilled}, reverse=True))
         client = p.getClient(unbilled[-1].date)
 
         unbilled_rows += f"""<tr>

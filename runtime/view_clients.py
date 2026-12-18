@@ -162,7 +162,17 @@ def build_client_panel(c):
 
 today = datetime.now().strftime("%Y-%m-%d")
 
+def last_activity(client_uid):
+    """Most recent bill date (billed to this client) or task date (of its
+    projects, client as of the task date), datetime.min if none -- clients are listed newest first."""
+    dates = [b.getDatetime() for p in db.projects for b in p.bills
+             if (c := b.getClient()) and c.uid == client_uid]
+    dates += [t.date for p in db.projects for t in p.tasks
+              if (c := p.getClient(t.date)) and c.uid == client_uid]
+    return max(dates, default=datetime.min)
+
 clients = sorted(db.clients, key=lambda c: c.name or c.uid)
+clients.sort(key=lambda c: last_activity(c.uid), reverse=True)  # most recent first, ties by name
 
 tabs_nav = ""
 tabs_content = ""

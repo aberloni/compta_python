@@ -21,6 +21,8 @@ except locale.Error:
     locale.setlocale(locale.LC_ALL, '')
 
 import os
+import json
+from html import escape as html_escape
 import calendar
 from datetime import datetime, date
 from collections import defaultdict
@@ -35,7 +37,8 @@ db = Database.init_billing()
 
 # ─── assign a stable color per project ────────────────────────────────────────
 
-OFF_COLOR   = "#b3e5fc"   # light blue — reserved for off/congé days
+OFF_COLOR   = "#616161"   # dark grey — reserved for off/congé days
+ZERO_COLOR  = "#d6d6d6"   # light grey — tasks at 0 day, whatever their project color
 
 PALETTE = [
     "#ffadad", "#ffd6a5", "#fdffb6", "#caffbf", "#9bf6ff",
@@ -64,6 +67,16 @@ for p in db.projects:
             "name":  p.name,
             "days":  t.getTimeSpent(),
             "color": project_colors[p.uid],
+            "info":  False,
+        })
+    # "!" tasks: shown for information, never billed nor counted in totals
+    for t in p.info_tasks:
+        by_date[t.date.date() if hasattr(t.date, 'date') else t.date].append({
+            "uid":   p.uid,
+            "name":  p.name,
+            "days":  t.getTimeSpent(),
+            "color": project_colors[p.uid],
+            "info":  True,
         })
 
 for t in db.tasks:
@@ -71,9 +84,11 @@ for t in db.tasks:
         d = t.date.date() if hasattr(t.date, 'date') else t.date
         by_date[d].append({
             "uid":   "off",
-            "name":  "Congé",
+            # "OFF vacances" -> shown as "vacances"; a bare "off" stays "Congé"
+            "name":  html_escape(t.comment) if t.comment else "Congé",
             "days":  t.getTimeSpent(),
             "color": OFF_COLOR,
+            "info":  False,
         })
 
 # sort entries within each day by days desc
@@ -114,28 +129,34 @@ def render_month(ym):
         weekday  = d.weekday()
         entries  = by_date.get(d, [])
 
-        day_total = sum(e["days"] for e in entries)
+        day_total = sum(e["days"] for e in entries if not e["info"])
+        bar_total = sum(e["days"] for e in entries)  # info tasks take room in the bar, not in totals
         for e in entries:
-            if e["uid"] != "off":
+            if e["uid"] != "off" and not e["info"]:
                 total_by_project[e["uid"]] += e["days"]
 
         weekend_cls = " weekend" if weekday >= 5 else ""
         today_cls   = " today"   if d == date.today() else ""
 
         bar_html = ""
-        if entries and day_total > 0:
+        if entries and bar_total > 0:
             # each segment proportional to its share of the day total
             for e in entries:
                 if e["days"] <= 0:
                     continue
-                pct   = e["days"] / day_total * 100
-                title = f'{e["name"]} — {fmt_days(e["days"])}'
-                bar_html += f'<div class="bar-seg" style="height:{pct:.1f}%;background:{e["color"]}" title="{title}"><span class="bar-label">{e["name"]}</span></div>'
+                pct   = e["days"] / bar_total * 100
+                if e["info"]:
+                    title = f'{e["name"]} — {fmt_days(e["days"])} (pour info, non facturé)'
+                    bar_html += f'<div class="bar-seg info-seg" style="height:{pct:.1f}%;background-color:{e["color"]}" title="{title}"><span class="bar-label">! {e["name"]}</span></div>'
+                else:
+                    title = f'{e["name"]} — {fmt_days(e["days"])}'
+                    off_cls = " off-seg" if e["uid"] == "off" else ""
+                    bar_html += f'<div class="bar-seg{off_cls}" style="height:{pct:.1f}%;background:{e["color"]}" title="{title}"><span class="bar-label">{e["name"]}</span></div>'
         elif entries:
             # only zero-day entries — split equally
             pct = 100 / len(entries)
             for e in entries:
-                name  = e["name"]
+                name  = ("! " if e["info"] else "") + e["name"]
                 bar_html += f'<div class="bar-seg zero-seg" style="height:{pct:.1f}%" title="{name} — 0 j"><span class="bar-label">{name}</span></div>'
 
         total_label = f'<div class="day-total">{fmt_days(day_total)}</div>' if day_total > 0 else ""
@@ -180,8 +201,9 @@ def render_month(ym):
       <span class="state-item"><span class="state-swatch" style="background:#f0f0f0"></span>Aucune tâche</span>
       <span class="state-item"><span class="state-swatch" style="background:#fafafa;border:1px solid #eee"></span>Weekend</span>
       <span class="state-item"><span class="state-swatch" style="background:#fffbe6"></span>Aujourd'hui</span>
-      <span class="state-item"><span class="state-swatch" style="background:#fdecea"></span>Jour × 0</span>
+      <span class="state-item"><span class="state-swatch" style="background:{ZERO_COLOR}"></span>Jour × 0</span>
       <span class="state-item"><span class="state-swatch" style="background:{OFF_COLOR}"></span>Congé</span>
+      <span class="state-item"><span class="state-swatch info-seg" style="background-color:#a0c4ff"></span>! Pour info (non facturé)</span>
     </div>"""
 
     return f"""
@@ -226,7 +248,7 @@ for y in years_sorted:
     years_nav += f'<button class="tab-btn year-btn {active}" onclick="selectYear({y})" id="btn-year-{y}">{y}</button>'
 
 months_nav = ""
-for m in range(1, 13):
+for m in range(12, 0, -1):  # newest month first
     active = "active" if m == sel_month else ""
     months_nav += f'<button class="tab-btn month-btn {active}" onclick="selectMonth({m})" id="btn-month-{m}">{MONTH_ABBR[m-1]}</button>'
 
@@ -234,7 +256,30 @@ years_data_js = "{" + ",".join(f'"{y}":[{",".join(str(m) for m in sorted(ms))}]'
 
 # ─── google calendar import preview ────────────────────────────────────────────
 # Fetched on demand only (button click below) — never on page open, since the
-# network round-trip can be slow.
+# network round-trip can be slow. Each fetch is kept in
+# database/calendar/{YYYY-MM}.cal: the preview of that last fetch is rebuilt
+# here (against the current .task files) and shown until the next one.
+
+def load_calendar_snapshots():
+    """{ym: {"fetched_at", "rows"}} for every database/calendar/*.cal file."""
+    try:
+        from tools.calendar_export import (
+            list_snapshot_months, load_snapshot, build_matchers, build_preview_rows,
+        )
+    except SystemExit as e:  # missing dependency: page still works, without snapshots
+        print(f"aperçus calendrier indisponibles : {e}")
+        return {}
+    uid_map, name_map = build_matchers(db)
+    snapshots = {}
+    for ym in list_snapshot_months():
+        snap = load_snapshot(ym)
+        if snap is None:
+            continue
+        fetched_at, events = snap
+        snapshots[ym] = {"fetched_at": fetched_at, "rows": build_preview_rows(ym, events, uid_map, name_map)}
+    return snapshots
+
+cal_snapshots_js = json.dumps(load_calendar_snapshots(), ensure_ascii=False).replace("</", "<\\/")
 
 CALENDAR_PREVIEW_SCRIPT = """
 function escHtml(s) {
@@ -289,7 +334,7 @@ function renderRows() {
       '<td>' + r.status + '</td>' +
       '<td>' + rowAction(r, i) + '</td>' +
       '</tr>';
-  }).join('');
+  }).reverse().join('');  // newest date first (rows come oldest first; i stays the lastRows index)
 
   const banner = document.getElementById('cal-conflict-banner');
   const conflicts = lastRows.filter(function (r) { return r.local === 'conflict'; }).length;
@@ -308,6 +353,29 @@ function renderRows() {
 function updateImportAllVisibility() {
   const allBtn = document.getElementById('cal-import-all-btn');
   allBtn.style.display = lastRows.some(function (r) { return r.local === 'new'; }) ? '' : 'none';
+}
+
+function summaryText(rows, fetchedAt) {
+  const unmatched = rows.filter(function (r) { return r.status === 'UNKNOWN'; }).length;
+  const missing = rows.filter(function (r) { return r.local === 'missing'; }).length;
+  let text = (fetchedAt ? 'Récupéré le ' + fetchedAt + ' — ' : '') +
+    (rows.length - missing) + ' événement(s) — ' + unmatched + ' inconnu(s)';
+  if (missing) text += ' — ' + missing + ' entrée(s) locale(s) absente(s) du calendrier';
+  return text;
+}
+
+// last fetch of this month, kept in database/calendar/{ym}.cal
+function showSnapshot() {
+  const ym = activeYm();
+  const snap = (typeof CAL_SNAPSHOTS !== 'undefined') ? CAL_SNAPSHOTS[ym] : null;
+  if (!snap) return;
+  document.getElementById('cal-preview-btn').textContent = "Recharger l'aperçu (" + ym + ")";
+  lastRows = snap.rows.map(function (r) { return Object.assign({}, r); });
+  renderRows();
+  updateImportAllVisibility();
+  document.getElementById('cal-preview-summary').textContent = lastRows.length
+    ? summaryText(lastRows, snap.fetched_at)
+    : 'Récupéré le ' + snap.fetched_at + ' — aucun événement sur ce mois.';
 }
 
 function loadCalendarPreview() {
@@ -331,6 +399,9 @@ function loadCalendarPreview() {
       summary.textContent = 'Erreur : ' + (result && result.error || '?');
       return;
     }
+    if (typeof CAL_SNAPSHOTS !== 'undefined') {
+      CAL_SNAPSHOTS[ym] = { fetched_at: result.fetched_at || '', rows: result.rows };
+    }
     if (result.rows.length === 0) {
       summary.textContent = 'Aucun événement trouvé sur ce mois.';
       return;
@@ -338,11 +409,7 @@ function loadCalendarPreview() {
     lastRows = result.rows;
     renderRows();
     updateImportAllVisibility();
-    const unmatched = lastRows.filter(function (r) { return r.status === 'UNKNOWN'; }).length;
-    const missing = lastRows.filter(function (r) { return r.local === 'missing'; }).length;
-    let text = (lastRows.length - missing) + ' événement(s) — ' + unmatched + ' inconnu(s)';
-    if (missing) text += ' — ' + missing + ' entrée(s) locale(s) absente(s) du calendrier';
-    summary.textContent = text;
+    summary.textContent = summaryText(lastRows, result.fetched_at);
   });
   return false;
 }
@@ -360,7 +427,7 @@ async function importRow(i) {
   } else if (r.local !== 'new') {
     return false;
   }
-  const result = await window.pywebview.api.import_calendar_entry(activeYm(), r.date, r.uid, r.fraction, replace);
+  const result = await window.pywebview.api.import_calendar_entry(activeYm(), r.date, r.uid, r.fraction, replace, r.comment || '');
   if (result && result.ok) {
     r.local = 'match';
     r.existing_fraction = r.fraction;
@@ -395,7 +462,7 @@ async function importAllRows() {
   for (let i = 0; i < lastRows.length; i++) {
     const r = lastRows[i];
     if (r.local !== 'new') continue;   // conflicts need a manual, per-row decision
-    const result = await window.pywebview.api.import_calendar_entry(activeYm(), r.date, r.uid, r.fraction, false);
+    const result = await window.pywebview.api.import_calendar_entry(activeYm(), r.date, r.uid, r.fraction, false, r.comment || '');
     if (result && result.ok) {
       r.local = 'match';
       r.existing_fraction = r.fraction;
@@ -424,6 +491,7 @@ function resetCalendarPreview() {
   lastRows = [];
   renderRows();
   document.getElementById('cal-import-all-btn').style.display = 'none';
+  showSnapshot();
 }
 """
 
@@ -483,7 +551,10 @@ page_style = """
   .bar-seg { width: 100%; transition: opacity .15s; position: relative;
               display: flex; align-items: center; overflow: hidden; }
   .bar-seg:hover { opacity: .75; cursor: default; }
-  .zero-seg { background: #fdecea !important; }
+  .zero-seg { background: """ + ZERO_COLOR + """ !important; }
+  .off-seg .bar-label { color: rgba(255,255,255,.9); }
+  .info-seg { opacity: .55;
+              background-image: repeating-linear-gradient(45deg, rgba(255,255,255,.7) 0 3px, transparent 3px 7px); }
   .bar-label { font-size: 9px; font-weight: 600; color: rgba(0,0,0,.6);
                 padding: 0 4px; white-space: nowrap; overflow: hidden;
                 text-overflow: ellipsis; pointer-events: none; }
@@ -555,7 +626,7 @@ body_content = f"""
   <span id="cal-preview-summary"></span>
 </div>
 <div id="cal-conflict-banner" class="cal-conflict-banner" style="display:none"></div>
-<table id="cal-preview-table" data-default-sort="0:asc">
+<table id="cal-preview-table" data-default-sort="0:desc">
   <thead>{th("Date", "Titre calendrier", "Projet", "Fraction", "Statut", "Action")}</thead>
   <tbody id="cal-preview-tbody"></tbody>
 </table>
@@ -564,6 +635,7 @@ body_content = f"""
 
 <script>
 const YEARS_DATA = {years_data_js};
+const CAL_SNAPSHOTS = {cal_snapshots_js};
 let selectedYear = {sel_year};
 let selectedMonth = {sel_month};
 

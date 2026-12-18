@@ -60,7 +60,7 @@ all_bills = []
 for p in db.projects:
     for b in p.bills:
         all_bills.append((p, b))
-all_bills.sort(key=lambda x: x[1].uid)
+all_bills.sort(key=lambda x: x[1].uid, reverse=True)  # newest first
 
 # ─── helpers ──────────────────────────────────────────────────────────────────
 
@@ -121,7 +121,7 @@ for p, b in all_bills:
 
     details.append((final_wire.date, trim, client.name, fuid, p.name, ht, cotisations, cfp, liberatoire, total))
 
-details.sort(key=lambda d: d[0])
+details.sort(key=lambda d: d[0], reverse=True)  # newest first
 
 # ─── table 1 : charges par trimestre ───────────────────────────────────────────
 
@@ -152,7 +152,7 @@ def declaration_cell(t, d):
 trim_rows = ""
 total_ht = total_cotisations = total_cfp = total_liberatoire = total_charges = 0.0
 undeclared_charges = 0.0
-for t in _all_trimesters(set(by_trim.keys()) | set(declared.keys()) | {current_trim}):
+for t in reversed(list(_all_trimesters(set(by_trim.keys()) | set(declared.keys()) | {current_trim}))):
     d = by_trim.get(t, _empty_trim)
     total_ht          += d["ht"]
     total_cotisations += d["cotisations"]
@@ -232,7 +232,7 @@ for trim in sorted(details_by_trim, key=_trim_key, reverse=True):
     </tr>"""
     detail_tables += f"""
 <h3 class="trim-title">{trim} <span class="trim-months">{TRIM_MONTHS[_trim_key(trim)[1]]}</span></h3>
-<table data-default-sort="0:asc">
+<table data-default-sort="0:desc">
   <thead>{th("Date virement", "Facture", "Client", "Projet", "HT", "Cotisations", "CFP", "Libératoire", "Total")}</thead>
   <tbody>{rows}</tbody>
 </table>"""
@@ -301,7 +301,6 @@ page_style = """
   .file-btn + .ext-btn { margin-left: 0; }
   .declared { color: #555; }
   .decl-ok   { color: #2e7d32; font-weight: 600; }
-  .decl-gap  { color: #e65100; font-weight: 600; }
   .decl-due  { color: #c62828; font-weight: 600; }
   .decl-none { color: #bbb; }
 """
@@ -318,7 +317,7 @@ body_content = f"""
 {summary}
 
 <h2>Par trimestre</h2>
-<table data-default-sort="0:asc">
+<table data-default-sort="0:desc">
   <thead><tr><th>Trimestre</th><th class="num">HT</th><th class="num">Cotisations</th><th class="num">CFP</th><th class="num">Libératoire</th><th class="num">Total à payer</th><th class="num">HT déclaré</th><th>Déclaration</th></tr></thead>
   <tbody>{trim_rows or '<tr><td colspan="8" class="empty">Aucun encaissement</td></tr>'}</tbody>
 </table>

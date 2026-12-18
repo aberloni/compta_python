@@ -3,6 +3,9 @@ Fetch a Google Calendar (read-only, via its secret iCal feed) and preview
 what would be injected into database/tasks/{YYYY-MM}.task.
 
 Running this script only prints a preview table, it never writes anything.
+The Calendrier page's preview button also keeps the last events fetched for a
+month in database/calendar/{YYYY-MM}.cal (save_snapshot() below), so the page
+can show that preview again without fetching.
 Writing is done one entry at a time via write_task_entry() below, used by the
 Calendrier page's "Importer" buttons (see app_gui.py).
 
@@ -11,8 +14,16 @@ Calendar convention expected:
     Project(0,5)          -> half day on that project (decimal comma or dot)
     Project(0)            -> worked but excluded from billing (len 0)
     Project, 0.5          -> old syntax, still accepted
-    !Project(0,5)         -> already paid: imported as 0, not billed again (time kept for info only)
+    !Project(0,5)         -> info only (e.g. already paid): imported as "!project(0.5)",
+                             time kept for the calendar, never billed
     off                   -> non-billable day, written as-is to the .task file
+    OFF vacances          -> any title starting with the word "off" (any case) is a day
+                             off; the rest is the reason, written as "DD: off # vacances"
+    OFF(0,5) dentiste     -> half day off, with its reason
+    Project | note        -> "|" (like "#") starts a comment: only what is before it is read
+
+Entries are written to the .task file as "DD: project" (full day) or
+"DD: project(0.5)" (see packages/database/task.py).
 
 Setup:
     database/infos/calendar.info must contain:
@@ -41,6 +52,7 @@ import configs
 from modules.assocs import Assoc
 from modules.path import Path
 from packages.database.database import Database, DatabaseType
+from packages.database.task import split_task_value, parse_off, strip_comment, COMMENT_RE, parse_fraction as parse_task_fraction
 
 # ─── config ─────────────────────────────────────────────────────────────────
 
@@ -135,13 +147,8 @@ def parse_title(raw_title):
     'merlies(0,5)' or 'merlies (0.5)' -> ('merlies', 0.5) (current syntax, decimal comma)
     '1/2 merlies' or 'merlies 1/2' -> ('merlies', 0.5)   (fraction token can be a prefix or suffix)
     'merlies, 0.5' -> ('merlies', 0.5)                    (old comma form, still accepted)
-    '!merlies(0,5)' -> ('merlies', 0.0)                   ('!' = already paid: imported as 0 so it isn't
-                                                           billed again, the time in brackets is only informative)
+    A leading '!' (info only, never billed) is handled by resolve_event().
     """
-    stripped = raw_title.strip()
-    if stripped.startswith("!"):
-        label, _ = parse_title(stripped[1:])
-        return label, 0.0
     if raw_title.strip().lower() in SPECIAL_UIDS:
         return raw_title.strip(), 1.0
     paren = parse_paren_fraction(raw_title)
@@ -282,21 +289,157 @@ def match_label(label, uid_map, name_map):
 
 def resolve_event(raw_title, uid_map, name_map):
     """(uid, fraction, status) for one event title -- shared by the CLI
-    preview and the Calendrier tab's on-demand fetch (see app_gui.py)."""
+    preview and the Calendrier tab's on-demand fetch (see app_gui.py).
+    Anything after a "|" (or "#") in the title is a comment and ignored."""
+    raw_title = strip_comment(raw_title)
     if is_ignored(raw_title):
         return None, 1.0, "ignored"
-    label, fraction = parse_title(raw_title)
+    off = parse_off(raw_title)
+    if off is not None:
+        return "off", off[0], "alias"
+    title = raw_title.strip()
+    info = title.startswith("!")  # info only: written as "!uid(...)", never billed
+    if info:
+        title = title[1:].strip()
+    label, fraction = parse_title(title)
     uid, status = match_label(label, uid_map, name_map)
+    if uid and info:
+        uid = "!" + uid
     return uid, fraction, status
+
+def off_reason(raw_title):
+    """Why the day was off, for a title starting with "off" ('OFF vacances'
+    -> 'vacances'), else ''. Written as a '# comment' on import."""
+    off = parse_off(raw_title)
+    return off[1] if off else ""
+
+# ─── preview rows (Calendrier page) ─────────────────────────────────────────
+
+def is_future_day(day_date):
+    """True for a day after today -- never imported (not worked yet)."""
+    return day_date > date.today()
+
+
+def build_preview_rows(ym, events, uid_map, name_map):
+    """Rows of the Calendrier page's preview table: one per calendar event,
+    compared with what database/tasks/{ym}.task already declares, plus one
+    per .task entry that no calendar event covers (local "missing")."""
+    range_start, _ = month_range(ym)
+    existing_entries = read_existing_entries(ym)
+
+    rows = []
+    seen = set()  # (day, uid) covered by a calendar event
+    for event_date, raw_title in events:
+        uid, fraction, status = resolve_event(raw_title, uid_map, name_map)
+        local, existing_fraction = None, None
+        if uid:
+            seen.add((event_date.day, uid))
+            existing_fraction = existing_entries.get((event_date.day, uid))
+            if is_future_day(event_date):
+                local = "future"   # not worked yet: shown, never imported
+            elif existing_fraction is None:
+                local = "new"
+            elif abs(existing_fraction - fraction) < 1e-9:
+                local = "match"
+            else:
+                local = "conflict"
+        rows.append({
+            "date": str(event_date),
+            "weekday": WEEKDAY_FR[event_date.weekday()],
+            "title": raw_title,
+            "uid": uid or "",
+            "comment": off_reason(raw_title),  # "OFF vacances" -> "vacances"
+            "fraction": fraction,
+            "status": status,
+            "local": local,
+            "existing_fraction": existing_fraction,
+        })
+
+    # entries already in the .task file with no matching calendar event
+    for (day, uid), existing_fraction in existing_entries.items():
+        if (day, uid) in seen:
+            continue
+        try:
+            day_date = range_start.replace(day=day)
+            date_str, weekday = str(day_date), WEEKDAY_FR[day_date.weekday()]
+        except ValueError:
+            date_str, weekday = f"{ym}-{day:02d}", "?"
+        rows.append({
+            "date": date_str,
+            "weekday": weekday,
+            "title": "",
+            "uid": uid,
+            "comment": "",
+            "fraction": existing_fraction,
+            "status": "local",
+            "local": "missing",
+            "existing_fraction": existing_fraction,
+        })
+    rows.sort(key=lambda r: r["date"])
+    return rows
+
+# ─── last fetch kept in database/calendar/{YYYY-MM}.cal ─────────────────────
+# # 2026-05 — Google Calendar, récupéré le 2026-12-06 14:32
+# 2026-05-04<TAB>merlies(0,5)
+# One line per event (date, tab, raw title), rewritten whole on each fetch.
+
+def snapshot_path(ym):
+    return os.path.join(Path.getDbTypePath(DatabaseType.calendar), f"{ym}.cal")
+
+
+def save_snapshot(ym, events):
+    """Replace database/calendar/{ym}.cal with the events just fetched.
+    Returns the fetch time written in its header ("YYYY-MM-DD HH:MM")."""
+    fetched_at = datetime.now().strftime("%Y-%m-%d %H:%M")
+    lines = [f"# {ym} — Google Calendar, récupéré le {fetched_at}"]
+    for event_date, raw_title in events:
+        lines.append(f"{event_date}\t{' '.join(raw_title.split())}")
+    path = snapshot_path(ym)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    _write_lines(path, lines)
+    return fetched_at
+
+
+def load_snapshot(ym):
+    """(fetched_at, events) from database/calendar/{ym}.cal, None if absent.
+    fetched_at is "" if the header line is missing."""
+    path = snapshot_path(ym)
+    if not os.path.isfile(path):
+        return None
+    fetched_at, events = "", []
+    with open(path, "r", encoding="utf-8") as f:
+        for line in f.read().splitlines():
+            if line.startswith("#"):
+                m = re.search(r"récupéré le (.+)$", line)
+                if m and not fetched_at:
+                    fetched_at = m.group(1).strip()
+                continue
+            parts = line.strip().split(None, 1)  # tab written, any whitespace read
+            if len(parts) < 2:
+                continue
+            day_str, title = parts
+            try:
+                events.append((datetime.strptime(day_str.strip(), "%Y-%m-%d").date(), title.strip()))
+            except ValueError:
+                print(f"WARN: ligne ignorée dans {os.path.basename(path)} : {line!r}")
+    return fetched_at, events
+
+
+def list_snapshot_months():
+    """YYYY-MM of every database/calendar/*.cal file."""
+    folder = Path.getDbTypePath(DatabaseType.calendar)
+    if not os.path.isdir(folder):
+        return []
+    return sorted(f[:-4] for f in os.listdir(folder)
+                  if f.endswith(".cal") and re.fullmatch(r"\d{4}-\d{2}", f[:-4]))
 
 # ─── writing (Importer buttons, see app_gui.py) ─────────────────────────────
 
 def format_modifier(fraction):
+    """Duration suffix of a .task entry: '' for a full day, else '(0.5)'."""
     if fraction == 1.0:
         return ""
-    if fraction == 0:
-        return " 0"
-    return f" {fraction:g}"
+    return f"({fraction:g})"
 
 
 def task_file_path(ym):
@@ -306,7 +449,8 @@ def task_file_path(ym):
 def parse_existing_lines(lines):
     """{(day, uid): fraction} already present in a .task file's raw lines.
     A day can have several (uid) entries (split days across projects) --
-    only an identical (day, uid) pair counts as "already declared"."""
+    only an identical (day, uid) pair counts as "already declared".
+    uid keeps its "!" prefix, so an info-only entry is its own pair."""
     entries = {}
     for line in lines:
         stripped = line.strip()
@@ -316,13 +460,16 @@ def parse_existing_lines(lines):
         if not sep or not key.strip().isdigit():
             continue
         day = int(key.strip())
-        tokens = value.split("#", 1)[0].split()
-        if not tokens:
+        off = parse_off(value)
+        if off is not None:  # "off", "OFF vacances", "off(0.5) # ski"...
+            entries[(day, "off")] = off[0]
             continue
-        uid = tokens[0]
+        uid, modifiers = split_task_value(value)
+        if uid is None:
+            continue
         fraction = 1.0
-        for token in tokens[1:]:
-            parsed = parse_fraction(token)
+        for token in modifiers:
+            parsed = parse_task_fraction(token)
             if parsed is not None:
                 fraction = parsed
                 break
@@ -353,7 +500,12 @@ def _write_lines(path, lines):
         f.write("\n".join(lines) + "\n" if lines else "")
 
 
-def write_task_entry(ym, day, uid, fraction, replace=False):
+def entry_uid(value):
+    """uid of a .task line's value, "off" for any off day ('OFF vacances')."""
+    return "off" if parse_off(value) is not None else split_task_value(value)[0]
+
+
+def write_task_entry(ym, day, uid, fraction, replace=False, comment=""):
     """Write one day/project/fraction entry to database/tasks/{ym}.task,
     creating the file if needed, keeping entries in day order.
     - nothing declared yet for (day, uid): inserted in chronological order,
@@ -361,7 +513,10 @@ def write_task_entry(ym, day, uid, fraction, replace=False):
     - already declared with the same fraction: no-op, reports skipped.
     - already declared with a DIFFERENT fraction: left untouched and reports
       a conflict, unless replace=True (the UI confirms with the user first),
-      in which case that line's value is rewritten in place."""
+      in which case that line's value is rewritten in place.
+    comment (e.g. why a day was off) is appended as "# comment" to a new
+    line; a replaced line keeps its own comment, or takes this one if none."""
+    comment = " ".join((comment or "").split())  # one line, no stray spaces
     path = task_file_path(ym)
 
     existing = ""
@@ -388,9 +543,10 @@ def write_task_entry(ym, day, uid, fraction, replace=False):
             if stripped and not stripped.startswith("#"):
                 key, sep, value = stripped.partition(":")
                 if sep and key.strip() == day_str:
-                    value_wo_comment, hash_sign, comment = value.partition("#")
-                    if value_wo_comment.split()[:1] == [uid]:
-                        suffix = f" #{comment}" if hash_sign else ""
+                    if entry_uid(value) == uid:
+                        # keep the line's own comment ("# ..." or "| ...") as is
+                        m = COMMENT_RE.search(value)
+                        suffix = f" {value[m.start():].strip()}" if m else (f" # {comment}" if comment else "")
                         lines[idx] = f"{day_str}: {uid}{format_modifier(fraction)}{suffix}"
                         break
         _write_lines(path, lines)
@@ -408,7 +564,8 @@ def write_task_entry(ym, day, uid, fraction, replace=False):
     else:
         later = [i for i, d in enumerate(days) if d is not None and d > day]
         insert_at = later[0] if later else len(lines)
-    lines.insert(insert_at, f"{day_str}: {uid}{format_modifier(fraction)}")
+    suffix = f" # {comment}" if comment else ""
+    lines.insert(insert_at, f"{day_str}: {uid}{format_modifier(fraction)}{suffix}")
 
     _write_lines(path, lines)
     return {"ok": True, "skipped": False}

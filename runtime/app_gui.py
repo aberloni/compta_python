@@ -236,76 +236,29 @@ class Api:
     def fetch_calendar_preview(self, ym):
         """On-demand Google Calendar fetch for the Calendrier page's preview
         button — never runs on page open, only when the user clicks it, since
-        the network round-trip can take a while."""
+        the network round-trip can take a while. The events fetched replace
+        database/calendar/{ym}.cal, which the page shows until the next fetch."""
         print(f"→ calendar preview ({ym})")
         try:
             from tools.calendar_export import (
                 load_ical_url, fetch_ics, parse_events, build_matchers,
-                resolve_event, read_existing_entries, month_range, WEEKDAY_FR,
+                month_range, build_preview_rows, save_snapshot,
             )
             from packages.database.database import Database
 
             range_start, range_end = month_range(ym)
             ics_bytes = fetch_ics(load_ical_url())
             events = parse_events(ics_bytes, range_start, range_end)
+            fetched_at = save_snapshot(ym, events)
             uid_map, name_map = build_matchers(Database.init_billing())
-            existing_entries = read_existing_entries(ym)
+            rows = build_preview_rows(ym, events, uid_map, name_map)
         except Exception as e:
             print(f"✗ calendar preview — {e}")
             return {"ok": False, "error": str(e)}
 
-        rows = []
-        seen = set()  # (day, uid) covered by a calendar event
-        for event_date, raw_title in events:
-            uid, fraction, status = resolve_event(raw_title, uid_map, name_map)
-            local, existing_fraction = None, None
-            if uid:
-                seen.add((event_date.day, uid))
-                existing_fraction = existing_entries.get((event_date.day, uid))
-                if _is_future_day(event_date):
-                    local = "future"   # not worked yet: shown, never imported
-                elif existing_fraction is None:
-                    local = "new"
-                elif abs(existing_fraction - fraction) < 1e-9:
-                    local = "match"
-                else:
-                    local = "conflict"
-            rows.append({
-                "date": str(event_date),
-                "weekday": WEEKDAY_FR[event_date.weekday()],
-                "title": raw_title,
-                "uid": uid or "",
-                "fraction": fraction,
-                "status": status,
-                "local": local,
-                "existing_fraction": existing_fraction,
-            })
-
-        # entries already in the .task file with no matching calendar event
-        missing = 0
-        for (day, uid), existing_fraction in existing_entries.items():
-            if (day, uid) in seen:
-                continue
-            try:
-                day_date = range_start.replace(day=day)
-                date_str, weekday = str(day_date), WEEKDAY_FR[day_date.weekday()]
-            except ValueError:
-                date_str, weekday = f"{ym}-{day:02d}", "?"
-            rows.append({
-                "date": date_str,
-                "weekday": weekday,
-                "title": "",
-                "uid": uid,
-                "fraction": existing_fraction,
-                "status": "local",
-                "local": "missing",
-                "existing_fraction": existing_fraction,
-            })
-            missing += 1
-        rows.sort(key=lambda r: r["date"])
-
-        print(f"✓ calendar preview — {len(rows) - missing} event(s), {missing} local only")
-        return {"ok": True, "rows": rows}
+        missing = sum(1 for r in rows if r["local"] == "missing")
+        print(f"✓ calendar preview — {len(rows) - missing} event(s), {missing} local only — saved {ym}.cal")
+        return {"ok": True, "rows": rows, "fetched_at": fetched_at}
 
     def open_task_file(self, ym):
         """Open database/tasks/{ym}.task in the OS default editor -- called by
@@ -354,6 +307,22 @@ class Api:
             return {"ok": False, "error": f"fichier introuvable : {os.path.basename(path)}"}
         return _open_data_file(path, "")
 
+    def open_database_folder(self, kind):
+        """Open database/{kind}/ (e.g. "projects") in the OS file explorer --
+        called by the Projets page's "Ouvrir le dossier" button. kind must be
+        one of the DatabaseType folders; a missing folder is created first."""
+        from modules.path import Path
+        from packages.database.database import DatabaseType
+        if kind not in DatabaseType.__members__:
+            return {"ok": False, "error": f"dossier inconnu : {kind}"}
+        folder = os.path.normpath(Path.getDbTypePath(DatabaseType[kind]))
+        os.makedirs(folder, exist_ok=True)
+        print(f"→ open folder — {folder}")
+        if not hasattr(os, "startfile"):
+            return {"ok": False, "error": "ouverture de dossier non supportée sur ce système"}
+        os.startfile(folder)
+        return {"ok": True}
+
     def open_company_directory(self, name):
         """Open annuaire-entreprises.data.gouv.fr searching for `name` in the
         OS default browser -- called by the Clients page's "Annuaire" button,
@@ -365,7 +334,7 @@ class Api:
         webbrowser.open(url)
         return {"ok": True}
 
-    def import_calendar_entry(self, ym, date_str, uid, fraction, replace=False):
+    def import_calendar_entry(self, ym, date_str, uid, fraction, replace=False, comment=""):
         """Write one resolved calendar row into database/tasks/{ym}.task —
         called by the Calendrier page's per-row and "Importer tout" buttons.
         A project already declared that day with the same fraction is a
@@ -383,7 +352,7 @@ class Api:
         try:
             from tools.calendar_export import write_task_entry
             day = int(date_str.split("-")[-1])
-            result = write_task_entry(ym, day, uid, float(fraction), replace=bool(replace))
+            result = write_task_entry(ym, day, uid, float(fraction), replace=bool(replace), comment=comment or "")
         except Exception as e:
             print(f"✗ import — {e}")
             return {"ok": False, "error": str(e)}
