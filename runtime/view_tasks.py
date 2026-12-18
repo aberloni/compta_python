@@ -67,7 +67,7 @@ def build_none_tab():
     month_sections = ""
     current_year = datetime.now().year
 
-    for year in sorted(by_year.keys()):
+    for year in sorted(by_year.keys(), reverse=True):
         months = by_year[year]
         year_days = sum(sum(d["days"] for d in m.values()) for m in months.values())
 
@@ -77,7 +77,7 @@ def build_none_tab():
         month_sections += f'<div class="year-header{folded}" onclick="toggleYear(\'{yid}\')" data-yid="{yid}" data-year="{year}"><span class="year-arrow">{arrow}</span><span class="year-label">{year}</span><span class="year-total">{fmt_days(year_days)} j</span></div>'
         month_sections += f'<div class="cal-grid{folded}" id="{yid}">'
 
-        for mo in range(1, 13):
+        for mo in range(12, 0, -1):  # newest month first
             projects_data = months.get(mo)
             label = MONTH_ABBR[mo - 1]
 
@@ -156,7 +156,7 @@ def build_project_tab(p):
 
     # calendar HTML
     cal_html = ""
-    for year in sorted(by_year.keys()):
+    for year in sorted(by_year.keys(), reverse=True):
         months = by_year[year]
         year_days = sum(
             sum(t.getTimeSpent() for t in cats["billed"] + cats["unbilled"])
@@ -168,7 +168,7 @@ def build_project_tab(p):
         cal_html += f'<div class="year-header{folded}" onclick="toggleYear(\'{yid}\')" data-yid="{yid}" data-year="{year}"><span class="year-arrow">{"▾" if not folded else "▸"}</span><span class="year-label">{year}</span><span class="year-total">{fmt_days(year_days)} j</span></div>'
         cal_html += f'<div class="cal-grid{folded}" id="{yid}">'
 
-        for mo in range(1, 13):
+        for mo in range(12, 0, -1):  # newest month first
             label = MONTH_ABBR[mo - 1]
             cats = months.get(mo)
 
@@ -181,7 +181,7 @@ def build_project_tab(p):
             month_total   = billed_days + unbilled_days
             rows = ""
 
-            all_tasks = sorted(cats["billed"] + cats["unbilled"] + cats["zero"], key=lambda x: x.date)
+            all_tasks = sorted(cats["billed"] + cats["unbilled"] + cats["zero"], key=lambda x: x.date, reverse=True)
             for t in all_tasks:
                 days = t.getTimeSpent()
                 if days == 0:
@@ -221,6 +221,7 @@ def build_project_tab(p):
 
 projects = [p for p in db.projects if p.tasks]
 projects.sort(key=lambda p: p.name)
+projects.sort(key=lambda p: max(t.date for t in p.tasks), reverse=True)  # most recent task first
 
 none_content, total_days_all, total_months, all_years = build_none_tab()
 

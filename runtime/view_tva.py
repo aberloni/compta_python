@@ -55,7 +55,7 @@ all_bills = []
 for p in db.projects:
     for b in p.bills:
         all_bills.append((p, b))
-all_bills.sort(key=lambda x: x[1].uid)
+all_bills.sort(key=lambda x: x[1].uid, reverse=True)  # newest first
 
 # ─── helpers ──────────────────────────────────────────────────────────────────
 
@@ -105,7 +105,7 @@ for p, b in all_bills:
 
     details.append((final_wire.date, month, client.name, fuid, p.name, ht, tva, ttc))
 
-details.sort(key=lambda d: d[0])
+details.sort(key=lambda d: d[0], reverse=True)  # newest first
 
 # ─── table 1 : TVA par mois ────────────────────────────────────────────────────
 
@@ -126,23 +126,22 @@ current_month = datetime.now().strftime("%Y-%m")
 current_year = datetime.now().year
 
 # ─── déclarations faites vs HT encaissé ───────────────────────────────────────
-# the HT declared each month (database/tva/*.tva) is compared to the HT
-# computed above. Declared amounts may be rounded to the euro, hence the
-# tolerance. Every past month must be declared, even with nothing received
-# ("déclaration néant", declared as 0).
+# the HT declared each month (database/tva/*.tva) is shown next to the HT
+# computed above. A month with a value in the file counts as declared. Every
+# past month must be declared, even with nothing received ("déclaration
+# néant", declared as 0).
 
-TOLERANCE = 1.0
 ZERO = {"ht": 0.0, "tva": 0.0, "ttc": 0.0}
 declared = tva_decls.ht_by_period
 
 def declaration_cell(m, d):
-    cls, label = tva_decls.status(m, d["ht"], current_month, TOLERANCE)
+    cls, label = tva_decls.status(m, d["ht"], current_month)
     return f'<span class="{cls}">{label}</span>'
 
 month_rows = ""
 total_ht = total_tva = total_ttc = 0.0
 undeclared_tva = 0.0
-for m in _all_months(set(by_month.keys()) | set(declared.keys()) | {current_month}):
+for m in reversed(list(_all_months(set(by_month.keys()) | set(declared.keys()) | {current_month}))):
     d = by_month.get(m, ZERO)
     total_ht  += d["ht"]
     total_tva += d["tva"]
@@ -242,7 +241,6 @@ page_style = """
   .empty { color: #bbb; font-style: italic; }
 
   .decl-ok   { color: #2e7d32; font-weight: 600; }
-  .decl-gap  { color: #e65100; font-weight: 600; }
   .decl-due  { color: #c62828; font-weight: 600; }
   .decl-none { color: #bbb; }
   .declared { color: #555; }
@@ -260,13 +258,13 @@ body_content = f"""
 {summary}
 
 <h2>Par mois</h2>
-<table data-default-sort="0:asc">
+<table data-default-sort="0:desc">
   <thead>{th("Mois", "HT", "TVA", "TTC", "HT déclaré", "Déclaration")}</thead>
   <tbody>{month_rows or '<tr><td colspan="6" class="empty">Aucun encaissement</td></tr>'}</tbody>
 </table>
 
 <h2>Détail des encaissements</h2>
-<table data-default-sort="0:asc">
+<table data-default-sort="0:desc">
   <thead>{th("Date virement", "Mois", "Facture", "Client", "Projet", "HT", "TVA", "TTC")}</thead>
   <tbody>{detail_rows or '<tr><td colspan="8" class="empty">Aucun encaissement</td></tr>'}</tbody>
 </table>

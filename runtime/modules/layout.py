@@ -17,13 +17,16 @@ file doesn't exist yet. Opened as a plain file outside the webview (no
 last generated file.
 
 Every <table> with a <thead>/<tbody> is made sortable automatically (see
-SORT_SCRIPT): clicking a header sorts ascending, clicking again reverses,
-`.total-row` rows always stay pinned at the bottom. A table can declare which
-column it opens sorted by via `<table data-default-sort="colIndex:asc">` (dir
-is "asc" or "desc", 0-based column index) — but as soon as a viewer clicks any
-header in that table, their choice of column is remembered (per page, per
-table, in localStorage) and takes over as the ASC default on the next page
-open, overriding data-default-sort.
+SORT_SCRIPT): clicking a header sorts it in its natural direction, clicking
+again reverses, `.total-row` rows always stay pinned at the bottom. The natural
+direction of a date column (YYYY-MM-DD, YYYY-MM, YYYY-Tn or a bare year) is
+newest first; any other column sorts ascending. Rows with no date in a date
+column always go last. A table can declare which column it opens sorted by via
+`<table data-default-sort="colIndex:desc">` (dir is "asc" or "desc", 0-based
+column index) — but as soon as a viewer clicks any header in that table, their
+choice of column is remembered (per page, per table, in localStorage) and takes
+over on the next page open, in that column's natural direction, overriding
+data-default-sort.
 """
 
 from html import escape
@@ -123,14 +126,15 @@ function initSortableTables() {
       });
     });
 
-    // initial sort on page open: remembered column (always ASC) takes
-    // priority over the page's declared default (data-default-sort="col:dir")
+    // initial sort on page open: remembered column (in its natural direction,
+    // newest first for dates) takes priority over the page's declared default
+    // (data-default-sort="col:dir")
     let initCol = null, initDir = 1;
     let remembered = null;
     try { remembered = localStorage.getItem(sortStorageKey(tableIndex)); } catch (e) {}
     if (remembered !== null && headers[parseInt(remembered, 10)]) {
       initCol = parseInt(remembered, 10);
-      initDir = 1;
+      initDir = naturalDir(tbody, initCol);
     } else if (table.dataset.defaultSort) {
       const parts = table.dataset.defaultSort.split(':');
       const col = parseInt(parts[0], 10);
@@ -145,9 +149,23 @@ function initSortableTables() {
   });
 }
 
+// a date-like value, compared as text: YYYY-MM-DD, YYYY-MM, YYYY-Tn
+// (trimester) or a cell holding only a year
 function extractDate(text) {
-  const m = text.match(/\\d{4}-\\d{2}-\\d{2}/);
-  return m ? m[0] : null;
+  const m = text.match(/\\d{4}-(?:\\d{2}(?:-\\d{2})?|T\\d)/);
+  if (m) return m[0];
+  return /^\\d{4}$/.test(text) ? text : null;
+}
+
+// natural direction of a column: newest first (-1) when it holds dates,
+// ascending (1) otherwise
+function naturalDir(tbody, colIndex) {
+  const isDate = Array.from(tbody.querySelectorAll('tr')).some(function (r) {
+    if (r.classList.contains('total-row') || r.querySelector('td[colspan]')) return false;
+    const c = r.children[colIndex];
+    return c && extractDate(c.textContent.trim()) !== null;
+  });
+  return isDate ? -1 : 1;
 }
 
 function extractNumber(text) {
@@ -165,7 +183,11 @@ function sortTableByColumn(tbody, colIndex, headers, clickedTh, forcedDir) {
   const otherRows  = allRows.filter(r => !r.classList.contains('total-row') && r.querySelector('td[colspan]'));
   const sortableRows = allRows.filter(r => !r.classList.contains('total-row') && !r.querySelector('td[colspan]'));
 
-  const dir = forcedDir || (clickedTh.classList.contains('sort-asc') ? -1 : 1);
+  // first click on a column: its natural direction; next clicks: reverse
+  const dir = forcedDir
+    || (clickedTh.classList.contains('sort-asc') ? -1
+      : clickedTh.classList.contains('sort-desc') ? 1
+      : naturalDir(tbody, colIndex));
 
   headers.forEach(h => h.classList.remove('sort-asc', 'sort-desc'));
   clickedTh.classList.add(dir === 1 ? 'sort-asc' : 'sort-desc');
@@ -175,7 +197,13 @@ function sortTableByColumn(tbody, colIndex, headers, clickedTh, forcedDir) {
     if (!c1 || !c2) return 0;
     const t1 = c1.textContent.trim(), t2 = c2.textContent.trim();
     const d1 = extractDate(t1), d2 = extractDate(t2);
-    if (d1 !== null && d2 !== null) return dir * d1.localeCompare(d2);
+    if (d1 !== null && d2 !== null) {
+      // same date (e.g. two bills of one month): finer order from the full text
+      if (d1 === d2) return dir * t1.localeCompare(t2, 'fr', { numeric: true, sensitivity: 'base' });
+      return dir * d1.localeCompare(d2);
+    }
+    // no date in a date column ("—"): always last, whatever the direction
+    if (d1 !== null || d2 !== null) return d1 === null ? 1 : -1;
     const n1 = extractNumber(t1), n2 = extractNumber(t2);
     if (n1 !== null && n2 !== null) return dir * (n1 - n2);
     return dir * t1.localeCompare(t2, 'fr', { numeric: true, sensitivity: 'base' });

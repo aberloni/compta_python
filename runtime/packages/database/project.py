@@ -105,9 +105,10 @@ class Project:
     def assignTasks(self, tasks):
         """Filter and attach tasks belonging to this project, then generate bills."""
         self.tasks = []
+        self.info_tasks = []  # "!" tasks: shown for information, never billed
         for t in tasks:
             if t.key == self.uid:
-                self.tasks.append(t)
+                (self.info_tasks if t.is_info else self.tasks).append(t)
         
         if self.verbose:
             print("project "+self.uid+" was assigned tasks x", len(self.tasks))

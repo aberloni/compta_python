@@ -57,17 +57,13 @@ class PeriodDeclarations:
                     print(f"{label}: {key} declared twice, keeping the last line: {line!r}")
                 self.ht_by_period[key] = ht
 
-    def status(self, key, computed_ht, current_key, tolerance=1.0):
-        """(css class, label) for one period of a view's table: declared and
-        matching the HT computed from payments received (within tolerance,
-        declared amounts may be rounded), declared with a gap, current period,
-        or still to declare (past periods must be declared even when nothing
-        was received: "néant")."""
+    def status(self, key, computed_ht, current_key):
+        """(css class, label) for one period of a view's table: declared
+        (any value written in the file counts, whatever the HT computed from
+        payments), current period, or still to declare (past periods must be
+        declared even when nothing was received: "néant")."""
         if key in self.ht_by_period:
-            gap = self.ht_by_period[key] - computed_ht
-            if abs(gap) < tolerance:
-                return "decl-ok", "✓ déclaré"
-            return "decl-gap", "⚠ écart " + f"{gap:+,.2f} €".replace(",", " ")
+            return "decl-ok", "✓ déclaré"
         if key >= current_key:
             return "decl-none", "en cours"
         if computed_ht > 0:

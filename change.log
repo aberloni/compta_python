@@ -134,3 +134,15 @@ Simple list of changes, grouped by day.
 - On the Calendrier page, events whose project isn't recognised are now marked "UNKNOWN" (and counted as "inconnu(s)") instead of "UNMATCHED".
 - The calendar import no longer brings in days later than today (the rest of the current month or later months): they are shown greyed out as "À venir" and can't be imported.
 - In calendar event titles, a "!" at the start (like "!project(0,5)") marks a day that is already paid: it is imported as 0 so it isn't billed again, the time in brackets being kept only as information in the calendar.
+
+## 2026-12-06
+
+- On the TVA and URSSAF pages, a month or quarter with an amount written in the declarations file is now always shown as declared, even when that amount differs from what was received (for example a Belgian invoice without French TVA): the "écart" warning is gone.
+- In the monthly task files, the time spent on a project is now written in brackets after its name, like "merlies(0.5)"; a project name alone still means a full day. The old way of writing it keeps working.
+- A task starting with "!" (like "!merlies(0.5)") is now kept only for information: it shows in the calendar, hatched, but is never billed nor counted in the totals. Calendar events starting with "!" are imported that way, keeping their time instead of turning it into 0.
+- The Projets page now has a button that opens the projects folder, to edit the project files directly.
+- A task starting with "OFF" (like "OFF vacances") is now a day off; the words after it explain why, and are shown in the calendar instead of "Congé". Calendar events written that way are imported as days off, with their reason kept as a note in the task file.
+- In a task, everything after a "|" is now a comment and is ignored, like after a "#" (for example "tinies(0.5) | réunion client"). This also works in calendar event titles.
+- In the calendar, days off are now shown in dark grey, and tasks counted as 0 day in light grey whatever the project's color.
+- Each time the Google Calendar preview is loaded, the events of that month are now kept in a file, replacing the previous one. When the Calendrier page opens, its Google Calendar section shows that last preview (with the date it was fetched), without going online.
+- Every page now lists things from the most recent to the oldest: bills, payments, months, quarters, years, tasks and calendar months, and the project and client tabs start with the most recently active one. Clicking a date column header now also sorts newest first, and rows without a date always go last.

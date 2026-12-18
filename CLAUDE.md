@@ -24,6 +24,7 @@ database/
   urssaf/       ← {YYYY}.urssaf — URSSAF declarations actually filed (quarterly)
   creditors/    ← {category}.cred — creditor labels grouped by category
   digital/      ← superpdp.digital — invoices sent to the SUPER PDP plateforme agréée
+  calendar/     ← {YYYY-MM}.cal — last Google Calendar fetch of that month (Calendrier page preview)
   statements/   ← *.csv — bank statements read by Statements
   releves/      ← bank statement PDFs (tools/pdf_to_csv.py writes their CSV here)
 exports/
@@ -123,19 +124,23 @@ The PDF header uses `bill.getClient()` so the correct client appears per billing
 ```
 # YYYY-MM
 
-projectUid:YYYY-MM-DD
-projectUid:YYYY-MM-DD,0.5       ← half day (also: 1/2, 0.25, 0.75, 1/4)
-projectUid:YYYY-MM-DD,0         ← zero
-projectUid:YYYY-MM-DD,>YYYY-MM  ← redirect: bill to a different month
-projectUid:YYYY-MM-DD,"some label"
-off:YYYY-MM-DD                  ← non-billable day (never billed, shown in calendar)
-off:YYYY-MM-DD,0.5              ← half-day off
+DD: projectUid                  ← full day, same as projectUid(1)
+DD: projectUid(0.5)             ← fraction of a day in [0, 1] — also (0,5), (1/2), (0)
+DD: !projectUid(0.5)            ← "!" = info only: shown in the calendar, never billed
+DD: off                         ← non-billable day (never billed, shown in calendar)
+DD: off(0.5)                    ← half-day off
+DD: OFF vacances                ← starts with the word "off" (any case) = day off; the rest is the reason
+DD: projectUid(0.5) | note      ← "|" works like "#": only what is before it is read (task.py → strip_comment())
 ```
+Older forms still read: `DD: projectUid 0.5` and the legacy `projectUid:YYYY-MM-DD[,0.5]`. Full reference: `documentation/tasks.md`.
+Parsed by `packages/database/task.py` (`split_task_value()` / `parse_fraction()`, also used by `tools/calendar_export.py` to read and write `.task` lines — the calendar import writes the `uid(0.5)` form).
+
 Time value is a float in [0, 1] representing fraction of an 8h day.
 
 `off` is a reserved uid for non-billable days, excluded from all billing and project totals, shown in blue in `view_tasks_calendar.py`.
+Any value starting with the word `off` (any case) is an off day — `task.py → parse_off()` returns its duration and reason (`OFF vacances`, `off(0.5) dentiste`, `off # pont`); the reason is kept in `Task.comment` and shown in the calendar instead of "Congé". A Google Calendar event `OFF vacances` is imported as `DD: off # vacances`.
 
-**Amélioration prévue** : le `YYYY-MM` dans chaque date est redondant avec le nom de fichier. Cible : accepter juste le jour — `projectUid:DD` ou `projectUid:DD,0.5` — et reconstruire la date complète depuis le nom de fichier dans `Task.__init__`. Rétrocompatibilité avec `YYYY-MM-DD` à conserver.
+`!` tasks (`Task.is_info`) go to `Project.info_tasks` instead of `Project.tasks`, so no bill or total ever sees them; `view_tasks_calendar.py` draws them hatched, outside the day/month totals. A Google Calendar event `!project(0,5)` is imported as `!project(0.5)`.
 
 ### bills/{projectUid}.bill
 ```
@@ -165,7 +170,7 @@ One line per transfer; `#` = comment. A transfer may pay several bills (comma-se
 2026-4=0
 ```
 One line per monthly declaration: `YYYY-M=HT`, where the value is the **HT amount declared** for that month (monthly declarations). The month may be zero-padded (`2026-01`). `0` = déclaration néant: nothing received, but still declared. If a month appears twice, the last line wins. Parsed by `packages/database/declarations.py → TvaDeclarations`.
-`view_tva.py` shows the declared HT next to the HT computed from payments received (1 € tolerance). Each month is marked "✓ déclaré", "⚠ écart", "à déclarer" (any past month not declared, including zero months: "néant") or "mois en cours". "Reste à déclarer" = TVA of months not yet declared. Period start/end accept `YYYY-MM-DD`, `YYYY-MM` (→ 1st/last day of month), or `YYYY` (→ Jan 1/Dec 31). The bill date itself (before the `:`) still requires the full `YYYY-MM-DD`.
+`view_tva.py` shows the declared HT next to the HT computed from payments received. Each month is marked "✓ déclaré" (any value in the file, even if it differs from the computed HT), "à déclarer" (any past month not declared, including zero months: "néant") or "mois en cours". "Reste à déclarer" = TVA of months not yet declared. Period start/end accept `YYYY-MM-DD`, `YYYY-MM` (→ 1st/last day of month), or `YYYY` (→ Jan 1/Dec 31). The bill date itself (before the `:`) still requires the full `YYYY-MM-DD`.
 
 
 ### urssaf/{YYYY}.urssaf — URSSAF declarations filed
@@ -175,6 +180,13 @@ One line per monthly declaration: `YYYY-M=HT`, where the value is the **HT amoun
 ```
 Same syntax and rules as `tva/`, with N = quarter (1-4): `YYYY-T=HT`, the HT declared for that quarter (cotisations + CFP + versement libératoire are declared together). Parsed by `declarations.py → UrssafDeclarations` (key `YYYY-Tn`). `view_trimester.py` shows it next to the HT computed per quarter, with the same statuses, and "Reste à déclarer" = charges of quarters not yet declared.
 ---
+
+### calendar/{YYYY-MM}.cal — last Google Calendar fetch
+```
+# 2026-05 — Google Calendar, récupéré le 2026-12-06 14:32
+2026-05-04	merlies(0,5)       ← date, tab, raw event title
+```
+Rewritten whole by each "Charger l'aperçu" on the Calendrier page (`tools/calendar_export.py → save_snapshot()`). When the page is generated, `view_tasks_calendar.py` rebuilds the preview of each `.cal` file against the current `.task` files (`build_preview_rows()`), so the Google Calendar section shows the last fetch without going online.
 
 ### digital/superpdp.digital — e-invoices sent (facturation électronique)
 ```

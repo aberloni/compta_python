@@ -19,6 +19,7 @@ DB_EXTENSIONS = {
     "tva":       ".tva",
     "urssaf":    ".urssaf",
     "digital":   ".digital",
+    "calendar":  ".cal",
 }
 
 # ─── settings ─────────────────────────────────────────────────────────────────

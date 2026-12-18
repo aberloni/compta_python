@@ -78,6 +78,7 @@ def project_stats(p):
         "first": min(dates) if dates else None,
         "last": max(dates) if dates else None,
         "last_bill": max((b.uid for b in bills), default=None),
+        "last_bill_date": max((b.getDatetime() for b in bills), default=None),
     }
 
 def fmt_date(d):
@@ -88,8 +89,10 @@ def remaining_html(v):
 
 # ─── "Tous" tab ───────────────────────────────────────────────────────────────
 
+# most recently active first (last task or bill), ties by name
 projects = sorted(db.projects, key=lambda p: (p.name or p.uid).lower())
 stats = {p.uid: project_stats(p) for p in projects}
+projects.sort(key=lambda p: max(filter(None, (stats[p.uid]['last'], stats[p.uid]['last_bill_date'])), default=datetime.min), reverse=True)
 
 all_rows = ""
 tot = defaultdict(float)
@@ -132,7 +135,7 @@ all_panel = f"""
   {card("Reste à recevoir", fmt_eur(tot['remaining']), "card-due" if tot['remaining'] > 0.01 else "")}
   {card("Jours non facturés", fmt_days(tot['unbilled']), "card-warn" if tot['unbilled'] > 0 else "")}
 </div>
-<table data-default-sort="0:asc">
+<table data-default-sort="10:desc">
   <thead>{th("Projet", "Client actuel", "Taux actuel", "Jours travaillés", "Facturés", "Non facturés", "Factures", "HT facturé", "Reçu TTC", "Reste TTC", "Dernière tâche")}</thead>
   <tbody>{all_rows}</tbody>
 </table>"""
@@ -140,9 +143,9 @@ all_panel = f"""
 # ─── per-project tab ──────────────────────────────────────────────────────────
 
 def history_html(base, dated, fmt):
-    """'base' then 'from YYYY-MM-DD: value' lines, oldest first."""
-    lines = [fmt(base)] if base is not None else []
-    lines += [f'<span class="mono">{dt:%Y-%m-%d}</span> → {fmt(v)}' for dt, v in dated]
+    """'from YYYY-MM-DD: value' lines, newest first, then 'base' last."""
+    lines = [f'<span class="mono">{dt:%Y-%m-%d}</span> → {fmt(v)}' for dt, v in sorted(dated, key=lambda x: x[0], reverse=True)]
+    lines += [fmt(base)] if base is not None else []
     return "<br>".join(lines) if lines else '<span class="empty">—</span>'
 
 def client_label(uid):
@@ -181,7 +184,7 @@ def build_project_panel(p):
 
     # bills
     bill_rows = ""
-    for b in sorted(p.bills or [], key=lambda b: b.uid):
+    for b in sorted(p.bills or [], key=lambda b: b.uid, reverse=True):
         fuid = b.getFullUid() or b.uid
         pays = paid_by_fuid.get(fuid, [])
         received = sum(pay.amount for pay in pays)
@@ -215,7 +218,7 @@ def build_project_panel(p):
           <td class="num">{fmt_days(d['worked'])}</td>
           <td class="num">{fmt_days(d['unbilled']) if d['unbilled'] > 0 else '<span class="empty">—</span>'}</td>
           <td class="num">{fmt_eur(d['ht'])}</td>
-        </tr>""" for y, d in sorted(by_year.items()))
+        </tr>""" for y, d in sorted(by_year.items(), reverse=True))
 
     return f"""
     {cards_html}
@@ -268,6 +271,9 @@ page_style = """
               display: inline-flex; align-items: center; }
   .tab-btn:hover { background: #f0f0f0; }
   .tab-btn.active { background: #222; color: #fff; border-color: #222; }
+  #open-folder-btn { margin-left: auto; padding: 6px 14px; border: none; border-radius: 20px;
+                      background: #222; color: #fff; cursor: pointer; font-size: 12px; font-weight: 600; }
+  #open-folder-btn:hover { background: #444; }
   .tab-panel { display: none; }
   .tab-panel.active { display: block; }
 
@@ -313,7 +319,7 @@ body_content = f"""
 <h1>Projets</h1>
 <div class="meta">Généré le {generated_at} · {len(projects)} projets — modifiables dans database/projects/{{uid}}.proj</div>
 
-<div class="tabs-nav">{tabs_nav}</div>
+<div class="tabs-nav">{tabs_nav}<button id="open-folder-btn" onclick="return openProjectsFolder()" title="Ouvre database/projects/ dans l'explorateur">Ouvrir le dossier</button></div>
 
 {tabs_content}
 
@@ -323,6 +329,23 @@ function showTab(id) {{
   document.querySelectorAll('.tab-btn').forEach(el => el.classList.remove('active'));
   document.getElementById(id).classList.add('active');
   document.getElementById('btn-' + id).classList.add('active');
+}}
+
+function openProjectsFolder() {{
+  if (!(window.pywebview && window.pywebview.api)) {{
+    alert("Indisponible en dehors de l'application.");
+    return false;
+  }}
+  // the app only exposes the functions it had when it started: a button
+  // added since needs a restart (bouton "Redémarrer") before it works
+  if (typeof window.pywebview.api.open_database_folder !== 'function') {{
+    alert("Fonction pas encore chargée : redémarre l'application.");
+    return false;
+  }}
+  window.pywebview.api.open_database_folder('projects').then(function (result) {{
+    if (!result || !result.ok) alert('Ouverture impossible : ' + (result && result.error || '?'));
+  }}).catch(function (e) {{ alert('Ouverture impossible : ' + e); }});
+  return false;
 }}
 </script>
 """
