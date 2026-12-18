@@ -3,7 +3,8 @@ Generate exports/view/bills_edit.html — édition des factures.
 
 Two levels of tabs: years first (bill date, most recent first), then the
 projects that have at least one bill dated that year (most recently active that
-year first). Each (year, project) tab lists that project's bills of that year
+year first). Each row starts with a "Tous" tab that skips that filter (all
+years / all projects, with a Projet column). Each (year, project) tab lists that project's bills of that year
 with editable start/end period fields (saved via app_gui.py's
 update_bill_range()). The "+" form adds a bill to any project, picked in a
 list (add_bill()). Only the period is
@@ -57,12 +58,14 @@ def th(*cols):
 
 # ─── per-(year, project) tab ────────────────────────────────────────────────
 
-def build_project_tab(p, bills):
-    """Table of `bills` (one project's bills of one year), most recent first."""
-    bills = sorted(bills, key=lambda b: b.uid, reverse=True)
+def build_project_tab(entries, show_project=False):
+    """Table of `entries` -- (project, bill) pairs --, most recent first.
+    `show_project` adds a "Projet" column (for the "Tous" project tab)."""
+    entries = sorted(entries, key=lambda e: e[1].uid, reverse=True)
+    bills = [b for _, b in entries]
 
     rows = ""
-    for b in bills:
+    for p, b in entries:
         fuid = b.getFullUid() or b.uid
         tags = ""
         if b.isForfait():
@@ -84,6 +87,7 @@ def build_project_tab(p, bills):
         rows += f"""<tr data-project="{p.uid}" data-bill="{b.uid}">
           <td class="mono">{fuid}</td>
           <td>{b.uid}{tags}</td>
+          {f'<td>{escape(p.name)}</td>' if show_project else ''}
           <td>{client_name}</td>
           <td><input type="text" class="range-input start-input" value="{b.start:%Y-%m-%d}"></td>
           <td><input type="text" class="range-input end-input" value="{b.end:%Y-%m-%d}"></td>
@@ -103,17 +107,18 @@ def build_project_tab(p, bills):
     if bills:
         rows += f"""<tr class="total-row">
           <td>Total</td>
-          <td colspan="4">{len(bills)} facture{'s' if len(bills) > 1 else ''}</td>
+          <td colspan="{5 if show_project else 4}">{len(bills)} facture{'s' if len(bills) > 1 else ''}</td>
           <td class="num">{fmt_days(sum(b.countDays() for b in bills))}&nbsp;j</td>
           <td class="num">{fmt_eur(sum(b.getHT() for b in bills))}</td>
           <td class="num">{fmt_eur(sum(b.getTTC() for b in bills))}</td>
           <td></td>
         </tr>"""
 
+    cols = ["ID", "Date facture"] + (["Projet"] if show_project else []) + ["Client", "Début", "Fin", "Jours", "HT", "TTC", ""]
     table_html = f"""
     <table data-default-sort="1:desc">
-      <thead>{th("ID", "Date facture", "Client", "Début", "Fin", "Jours", "HT", "TTC", "")}</thead>
-      <tbody>{rows or '<tr><td colspan="9" class="empty">Aucune facture</td></tr>'}</tbody>
+      <thead>{th(*cols)}</thead>
+      <tbody>{rows or f'<tr><td colspan="{len(cols)}" class="empty">Aucune facture</td></tr>'}</tbody>
     </table>"""
 
     return table_html
@@ -140,22 +145,34 @@ def by_activity(projects, year=None):
 # years that have at least one bill (bill date), most recent first
 years = sorted({bill_date(b).year for p in db.projects for b in p.bills}, reverse=True)
 
+# "Tous" on each row of tabs = no filter on that row: key "all" for the years,
+# ALL_PROJECTS for the projects (a project uid can't start with "_")
+ALL_PROJECTS = "_all"
+
 years_nav = ""
 projects_navs = ""
 tabs_content = ""
-for yi, year in enumerate(years):
-    year_active = "active" if yi == 0 else ""
-    years_nav += f'<button class="year-btn {year_active}" onclick="showYear({year})" id="year-btn-{year}">{year}</button>'
+# "Tous" first, then the years; the most recent year stays selected by default
+for yi, year in enumerate((["all"] + years) if years else []):
+    in_year = (lambda b: True) if year == "all" else (lambda b, y=year: bill_date(b).year == y)
+    year_active = "active" if yi == 1 else ""
+    year_label = "Tous" if year == "all" else year
+    years_nav += f'<button class="year-btn {year_active}" onclick="showYear(\'{year}\')" id="year-btn-{year}">{year_label}</button>'
 
-    year_projects = by_activity([p for p in db.projects if any(bill_date(b).year == year for b in p.bills)], year)
+    year_projects = by_activity([p for p in db.projects if any(in_year(b) for b in p.bills)],
+                                None if year == "all" else year)
     nav = ""
-    for pi, p in enumerate(year_projects):
-        tid = f"tab-{year}-{p.uid}"
-        active = "active" if yi == 0 and pi == 0 else ""
-        year_bills = [b for b in p.bills if bill_date(b).year == year]
-        nav += f'<button class="tab-btn {active}" onclick="showTab(\'{tid}\')" id="btn-{tid}">{escape(p.name)}</button>'
-        tabs_content += (f'<div class="tab-panel {active}" id="{tid}" data-year="{year}" data-project="{p.uid}">'
-                         f'{build_project_tab(p, year_bills)}</div>')
+    # "Tous" first, then the projects; the most active project stays selected by default
+    for pi, p in enumerate([None] + year_projects):
+        puid = ALL_PROJECTS if p is None else p.uid
+        tid = f"tab-{year}-{puid}"
+        active = "active" if yi == 1 and pi == 1 else ""
+        projects = year_projects if p is None else [p]
+        entries = [(q, b) for q in projects for b in q.bills if in_year(b)]
+        label = "Tous" if p is None else escape(p.name)
+        nav += f'<button class="tab-btn {active}" onclick="showTab(\'{tid}\')" id="btn-{tid}">{label}</button>'
+        tabs_content += (f'<div class="tab-panel {active}" id="{tid}" data-year="{year}" data-project="{puid}">'
+                         f'{build_project_tab(entries, show_project=p is None)}</div>')
     projects_navs += f'<div class="tabs-nav projects-nav {year_active}" id="projects-nav-{year}">{nav}</div>'
 
 if not years:
@@ -289,7 +306,7 @@ function openAddBillModal() {
   const overlay = document.getElementById('add-bill-overlay');
   const status = document.getElementById('add-bill-status');
   const select = document.getElementById('add-bill-project');
-  if (currentProjectUid) select.value = currentProjectUid;
+  if (currentProjectUid && currentProjectUid !== '_all') select.value = currentProjectUid;
   document.getElementById('add-bill-date').value = '';
   document.getElementById('add-bill-start').value = '';
   document.getElementById('add-bill-end').value = '';
@@ -565,7 +582,7 @@ function showYear(year) {{
   document.querySelectorAll('.projects-nav').forEach(el => el.classList.remove('active'));
   document.getElementById('year-btn-' + year).classList.add('active');
   nav.classList.add('active');
-  // keep the same project when it also has bills that year, else the first one
+  // keep the same project (or "Tous") when it also has bills that year, else "Tous"
   const same = document.getElementById('tab-' + year + '-' + currentProjectUid);
   const first = nav.querySelector('.tab-btn');
   if (same) showTab(same.id);

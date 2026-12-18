@@ -27,6 +27,8 @@ from datetime import datetime
 import configs
 from packages.database.database import Database
 from packages.database.wiring import Wiring
+from html import escape
+
 from modules.layout import render_shell
 
 # ─── load ─────────────────────────────────────────────────────────────────────
@@ -65,8 +67,14 @@ def card(label, value, cls=""):
 
 # ─── table 1 : virements reçus ────────────────────────────────────────────────
 
-all_bill_fuids = sorted({(b.getFullUid() or b.uid) for p in db.projects for b in p.bills}, reverse=True)
-bill_fuids_datalist = "".join(f'<option value="{fuid}">' for fuid in all_bill_fuids)
+# bill suggestions: the full UID, with the bill's TTC amount, client and project shown next to it
+def bill_label(p, b):
+    client = b.getClient()
+    return f"{fmt(b.getTTC())} TTC · {escape(client.name if client else '?')} · {escape(p.name)}"
+
+label_by_fuid = {(b.getFullUid() or b.uid): bill_label(p, b) for p in db.projects for b in p.bills}
+all_bill_fuids = sorted(label_by_fuid, reverse=True)
+bill_fuids_datalist = "".join(f'<option value="{fuid}">{label_by_fuid[fuid]}</option>' for fuid in all_bill_fuids)
 
 # share of each wire given to each of its bills, shown as a tooltip when a
 # wire pays several bills

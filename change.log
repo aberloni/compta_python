@@ -156,3 +156,10 @@ Simple list of changes, grouped by day.
 - On the Clients page, you now choose the date from which a change applies (today by default), or tick "Simple correction" to just fix a mistake without keeping the old value. Previous values are listed under "Historique".
 - In the data files, the current value is written first and the previous ones are listed below it, each with the last day it was valid.
 - The same history can be written by hand for your own details (name, address, phone, email…), your bank details, the legal notices, the VAT rate and notice of each country, and the name and VAT rate of a project. Both the PDF and the electronic invoice follow it.
+
+## 2026-12-18
+
+- After re-importing older data, converted the dated values again (social contribution rates, the client of the "Le Roi" project, Kaimera's previous address) and fixed Riseland's VAT number.
+- Put back the client details lost in the re-import (SIREN, SIRET, VAT numbers, countries, colors, Red Corner's address) from the backup made just before it.
+- On the bill editing page, each row of tabs (years, projects) now starts with a "Tous" tab that shows the bills without filtering on that row.
+- On the transfers page, the list of bills to link to a transfer now shows each bill's amount (TTC), client and project.
