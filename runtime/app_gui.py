@@ -459,13 +459,14 @@ class Api:
         print("✓ associate wire" if result.get("ok") else f"✗ associate wire — {result.get('error')}")
         return result
 
-    def update_client(self, uid, name, address, creditor="", country="", siren="", siret="", tva="", color=""):
+    def update_client(self, uid, name, address, creditor="", country="", siren="", siret="", tva="", color="", since=""):
         """Update one client's info -- called by the Clients page's per-row
-        "Enregistrer" button."""
+        "Enregistrer" button. since: date the changes apply from (previous
+        values kept for older bills), blank = plain correction."""
         print(f"→ update client {uid}")
         try:
             from tools.client_editor import update_client
-            result = update_client(uid, name, address, creditor, country, siren, siret, tva, color)
+            result = update_client(uid, name, address, creditor, country, siren, siret, tva, color, since)
         except Exception as e:
             print(f"✗ update client — {e}")
             return {"ok": False, "error": str(e)}

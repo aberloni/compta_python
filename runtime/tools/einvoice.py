@@ -31,7 +31,6 @@ from datetime import datetime
 from xml.etree.ElementTree import Element, SubElement, register_namespace, tostring
 
 from modules import superpdp
-from modules.assocs import Assoc
 from modules.path import Path
 from packages.database.database import DatabaseType
 
@@ -143,9 +142,9 @@ def _vat_category(client, rate):
 
 def invoice_data(project, bill):
     """Plain dict of everything the CII needs, checked against the PDF totals."""
-    autoe = Assoc("autoe", DatabaseType.infos)
-    statics = Assoc("statics", DatabaseType.infos)
-    rib = Assoc("rib", DatabaseType.infos)
+    autoe = bill.getInfos("autoe")
+    statics = bill.getInfos("statics")
+    rib = bill.getInfos("rib")
     client = bill.getClient()
     if client is None:
         raise EInvoiceError("client introuvable pour cette facture")
@@ -208,7 +207,7 @@ def invoice_data(project, bill):
         "due_date": datetime.strptime(bill.limit, "%Y-%m-%d"),
         "period": (bill.start, bill.end),
         "process": _business_process(statics.filterKey("operation")),
-        "project": (project.uid, bill.objet or project.name),
+        "project": (project.uid, bill.getObjet()),
         "seller": {
             "name": autoe.filterKey("name"),
             "legal_info": statics.filterKey("dispense"),

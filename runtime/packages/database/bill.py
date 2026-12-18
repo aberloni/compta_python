@@ -80,8 +80,21 @@ class Bill:
         self.log("    bill.tasks x "+str(len(self.tasks))+" / total in project x "+str(len(self.project.tasks)))
 
     def getClient(self):
-        """Return the client applicable at the start of this bill's period."""
-        return self.project.getClient(self.start)
+        """Return the client applicable at the start of this bill's period, with its
+        details (name, address, ...) as they were on the bill date."""
+        client = self.project.getClient(self.start)
+        return client.at(self.getDatetime()) if client else None
+
+    def getInfos(self, name):
+        """Return infos/{name}.info (autoe, rib, statics) as it was on the bill date."""
+        from modules.assocs import Assoc
+        from packages.database.database import DatabaseType
+
+        return Assoc(name, DatabaseType.infos).at(self.getDatetime())
+
+    def getObjet(self):
+        """Return the invoice "objet": the objet: line, or the project name on the bill date."""
+        return self.objet or self.project.getName(self.getDatetime())
 
     def hasTransactions(self):
         """True if this bill has extra frais lines."""
@@ -195,7 +208,7 @@ class Bill:
         if country != "FR":
             return 0.0
 
-        return float(self.project.assoc.filterKey("tva"))
+        return float(self.project.assoc.at(self.getDatetime()).filterKey("tva"))
 
     def getTvaTotal(self):
         """Return TVA amount in €."""

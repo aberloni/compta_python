@@ -4,7 +4,9 @@ Generate exports/view/clients.html — édition des clients.
 One tab per client (same "pick one, see only that one" pattern as the other
 pages' project tabs). Each tab shows that client's editable fields (name,
 address, creditor, country, siren, siret, tva number, color), saved via app_gui.py's
-update_client(). A "+" button opens a modal to add a new client
+update_client(). Changes to the fields shown on invoices apply from a chosen
+date: the previous values stay in the file (listed under "Historique") and are
+used again when an older bill is regenerated. A "+" button opens a modal to add a new client
 (add_client()). uid is never editable here -- it's the filename itself, and
 projects/ + wiring/ files reference it (see tools/client_editor.py).
 """
@@ -28,9 +30,11 @@ except locale.Error:
 import os
 import re
 from datetime import datetime
+from html import escape
 
 import configs
 from packages.database.database import Database
+from modules.assocs import describeSegments, segmentIndexAt
 from modules.layout import render_shell
 
 # ─── load ─────────────────────────────────────────────────────────────────────
@@ -58,7 +62,19 @@ def esc(v):
     return (v or "").replace('"', "&quot;")
 
 def project_names_for(client_uid):
-    return [p.name for p in db.projects if p.client and p.client.uid == client_uid]
+    """Projects of this client; those billed to another client today are marked."""
+    output = []
+    for p in db.projects:
+        segments = p.assoc.segments("client")
+        uids = [uid for _, uid in segments]
+        if client_uid not in uids:
+            continue
+        now = segmentIndexAt(segments, datetime.now())
+        if uids[now] == client_uid:
+            output.append(p.name)
+        else:
+            output.append(f"{p.name} (ancien)" if client_uid in uids[:now] else f"{p.name} (à venir)")
+    return output
 
 def field(label, input_html):
     return f'<div class="field"><label>{label}</label>{input_html}</div>'
@@ -85,6 +101,24 @@ def split_address(address):
 def nic_of(siret):
     """The 5 digits ending a SIRET (after the 9-digit SIREN), '' if none."""
     return "".join(ch for ch in (siret or "") if ch.isdigit())[9:]
+
+# fields shown on invoices, whose previous values are kept
+HISTORY_LABELS = [("name", "Nom"), ("address", "Adresse"), ("country", "Pays"),
+                  ("siren", "SIREN"), ("siret", "SIRET"), ("tva", "N° TVA")]
+
+def history_html(c):
+    """Every value of the fields that changed, latest first; '' if none did."""
+    def fmt(v):
+        return escape(v).replace("|", ", ") if v else '<span class="empty">vide</span>'
+
+    blocks = ""
+    for key, label in HISTORY_LABELS:
+        segments = c.assoc.segments(key)
+        if len(segments) < 2:
+            continue
+        rows = "".join(f"<div>{period} : {fmt(value)}</div>" for period, value in describeSegments(segments))
+        blocks += f'<div class="history-item"><b>{label}</b>{rows}</div>'
+    return field("Historique", f'<div class="history">{blocks}</div>') if blocks else ""
 
 def build_client_panel(c):
     projects = project_names_for(c.uid)
@@ -113,6 +147,10 @@ def build_client_panel(c):
         <input type="text" class="edit-input color-input narrow" value="{esc(c.color)}" placeholder="#rrggbb" oninput="return syncColorFromText(this)">
       </div>''')}
       {field("Projets", f'<div>{projects_cell}</div>')}
+      {history_html(c)}
+      {field("Modifications valables à partir du", f'''<input type="date" class="edit-input since-input" value="{today}">
+        <label class="fix-label"><input type="checkbox" class="fix-input" onchange="return toggleFix(this)"> Simple correction (ne pas garder l'ancienne valeur)</label>
+        <div class="hint">Les factures datées d'avant ce jour gardent les anciennes informations.</div>''')}
       <div class="actions">
         <button class="save-btn" onclick="return saveClient(this)">Enregistrer</button>
         <button class="source-btn" onclick="return openClientFile(this)" title="Ouvre {c.uid}.cli, le fichier source de ce client">Source</button>
@@ -121,6 +159,8 @@ def build_client_panel(c):
     </div>"""
 
 # ─── build tabs ───────────────────────────────────────────────────────────────
+
+today = datetime.now().strftime("%Y-%m-%d")
 
 clients = sorted(db.clients, key=lambda c: c.name or c.uid)
 
@@ -189,6 +229,11 @@ async function reloadAfterEdit() {
   window.location.reload();
 }
 
+function toggleFix(box) {
+  box.closest('.client-form').querySelector('.since-input').disabled = box.checked;
+  return true;
+}
+
 async function saveClient(btn) {
   const form = btn.closest('.client-form');
   const status = form.querySelector('.row-status');
@@ -219,10 +264,17 @@ async function saveClient(btn) {
     status.className = 'row-status err';
     return false;
   }
+  const isFix = form.querySelector('.fix-input').checked;
+  const since = isFix ? '' : form.querySelector('.since-input').value;
+  if (!isFix && !since) {
+    status.textContent = 'La date de début des modifications est requise.';
+    status.className = 'row-status err';
+    return false;
+  }
   btn.disabled = true;
   status.textContent = '';
   status.className = 'row-status';
-  const result = await window.pywebview.api.update_client(uid, name, address, creditor, country, siren, siret, tva, color);
+  const result = await window.pywebview.api.update_client(uid, name, address, creditor, country, siren, siret, tva, color, since);
   btn.disabled = false;
   if (result && result.ok) {
     status.textContent = 'Enregistré ✓';
@@ -355,6 +407,12 @@ page_style = """
                  font-size: 13px; font-family: inherit; }
   .edit-input:focus { outline: none; border-color: #888; }
   .edit-input.narrow { width: 100px; }
+  .since-input { width: 150px; }
+  .since-input:disabled { opacity: .4; }
+  .field .fix-label { display: flex; align-items: center; gap: 6px; font-size: 12px; color: #555;
+                       text-transform: none; letter-spacing: 0; }
+  .hint { font-size: 12px; color: #888; }
+  .history { display: flex; flex-direction: column; gap: 8px; font-size: 12px; color: #555; }
   .id-row { display: flex; gap: 6px; align-items: center; }
   .cp-row { display: flex; gap: 6px; }
   .cp-row .address-cp-input, .modal .cp-row #add-client-address-cp { width: 90px; flex: none; }

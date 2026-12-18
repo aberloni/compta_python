@@ -134,3 +134,13 @@ Simple list of changes, grouped by day.
 - On the Calendrier page, events whose project isn't recognised are now marked "UNKNOWN" (and counted as "inconnu(s)") instead of "UNMATCHED".
 - The calendar import no longer brings in days later than today (the rest of the current month or later months): they are shown greyed out as "À venir" and can't be imported.
 - In calendar event titles, a "!" at the start (like "!project(0,5)") marks a day that is already paid: it is imported as 0 so it isn't billed again, the time in brackets being kept only as information in the calendar.
+
+## 2026-12-17
+
+- Riseland's VAT number was written in a way the app couldn't read; it now appears on its invoices.
+- There is now only one way to write a value that changes over time in the data files (daily rate, client of a project, social contribution rates, addresses…): the current value first, the previous ones below with their last day. The existing files were converted, and the former way of writing it is refused with a clear message.
+- A project can change client over time, written the same way as the other histories (current client first, previous ones below with their last day). The invoice report, the days not yet invoiced and the Clients page now show the right client for the date instead of always the first one.
+- Client details shown on invoices (name, address, country, SIREN, SIRET, VAT number) now keep their history: changing one no longer erases the previous value, and regenerating an old invoice uses the details that were valid on its date.
+- On the Clients page, you now choose the date from which a change applies (today by default), or tick "Simple correction" to just fix a mistake without keeping the old value. Previous values are listed under "Historique".
+- In the data files, the current value is written first and the previous ones are listed below it, each with the last day it was valid.
+- The same history can be written by hand for your own details (name, address, phone, email…), your bank details, the legal notices, the VAT rate and notice of each country, and the name and VAT rate of a project. Both the PDF and the electronic invoice follow it.

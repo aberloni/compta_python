@@ -44,6 +44,25 @@ Syntax: `key:value` or `key:value,value2,value3`
 
 Each file type lives in its own `database/{type}/` subfolder (matched by `DatabaseType` enum).
 
+### Previous values (history) — clients/, projects/, infos/
+A key can be written on one line, or as a block: the current (latest) value under the key, then its previous values, each with the **last day it was valid** (included).
+```
+address:19 rue de la Boulangerie|93200 Saint-Denis     ← no history
+
+address:
+19 rue de la Boulangerie|93200 Saint-Denis             ← current value
+20250531=8 rue Jean Nicot|93500 Pantin                 ← valid until 2025-05-31
+20231231=...                                           ← valid until 2023-12-31, the one above starts the day after
+
+tva:
+FR123...
+20250531=                                              ← empty = no value until that date
+```
+Dates: `YYYYMMDD`, `YYYY-MM-DD`, `YYYYMM` / `YYYY-MM` (→ last day of month) or `YYYY` (→ Dec 31). Any other line under a key that already has its value is an error. A current value starting with `#` or looking like `word:` must stay on the key line (`address:Immeuble: B`).
+Works for every key of these three folders (`taux`, `client`, `cotisations`... included) and is the only syntax for dated values: a date on the key line (`taux:2025-01-01=350`, the former "from that date" syntax) is refused with an error.
+`Assoc.filterKey(key)` returns the value in effect today, `assoc.at(date).filterKey(key)` the one at a date. The **bill date** decides: `Bill.getClient()` (→ `Client.at()`), `Bill.getInfos(name)` and `Bill.getObjet()` return what the bill must show, for both the PDF and the Factur-X — never read `infos/` directly when rendering a bill.
+The Clients page writes these blocks (`tools/client_editor.py`): only changed fields, from the chosen date, or in place with "Simple correction". `creditor` and `color` are not on the invoice and are simply overwritten. `infos/` and project files are edited by hand.
+
 ### infos/autoe.info
 ```
 name:André BERLEMONT
@@ -101,23 +120,22 @@ uid:merlies
 name:The Merlies
 client:darjeeling        ← must match a client uid
 tva:0.2
-taux:280                 ← daily rate € (base, always applicable)
-taux:2024-06-01=320      ← rate effective from that date (multiple lines allowed)
-taux:2025-01-01=350      ← most recent line <= bill date wins
+taux:                    ← daily rate €; just taux:350 if it never changed
+350                      ← current rate
+20241231=320             ← previous rate, until that date included
+20240531=280
 color:#ffadad            ← optional, hex color used in views (e.g. view_tasks_calendar.py) instead of the auto-assigned palette color
 ```
-Multiple `taux` lines can coexist. `Project.getTaux(date)` returns the applicable rate at a given date.
+`Project.getTaux(date)` returns the rate in effect at a date (bills use the 1st of each month).
 If a bill spans months with different rates, `getHT()` sums per-month; the PDF displays `"280 → 320 € HT"`.
-Rétrocompatibilité : une seule ligne `taux:280` fonctionne comme avant.
-Effective dates (`taux:` and `client:`) accept `YYYY-MM-DD`, `YYYY-MM` (→ 1st of month) or `YYYY` (→ Jan 1), parsed by `modules.system.parseFlexibleDate()`.
-
-Same pattern applies to `client`:
+A project can change client over time, with the block syntax (see "Previous values"):
 ```
-client:darjeeling              ← base client (rétrocompat)
-client:2025-06-01=autreclient  ← client effective from that date
+client:
+autreclient                    ← current client
+20250531=darjeeling            ← previous client, until that date included
 ```
 `Project.getClient(date)` returns the Client applicable at that date. `Bill.getClient()` calls it with `bill.start`.
-The PDF header uses `bill.getClient()` so the correct client appears per billing period.
+The PDF header uses `bill.getClient()` so the correct client appears per billing period, with its details as of the bill date (see "Previous values").
 
 ### tasks/{YYYY-MM}.task
 ```

@@ -4,9 +4,15 @@ page's per-row save form and "add client" form (see app_gui.py:
 update_client() / add_client()).
 
 Client files are simple key:value lines (uid, name, address, creditor,
-country, siren, siret, tva, color). update_client() rewrites/removes/appends individual
-key lines in place, keeping every other line untouched. uid is never
-rewritten here -- it's the filename itself, and projects/ and wiring/ files
+country, siren, siret, tva, color). update_client() only touches the keys whose
+value changed, keeping every other line untouched.
+
+The keys shown on invoices (BILLED_KEYS) keep their history: a change writes the
+new value under the key and moves the previous one to a 'YYYYMMDD=value' line
+(valid until that date included), so older bills still regenerate with it (see
+modules/assocs.py). A correction (no date) replaces the value instead.
+
+uid is never rewritten here -- it's the filename itself, and projects/ and wiring/ files
 reference it, so renaming would require updating every reference.
 
 A client is never left without a color: an empty color field always gets a
@@ -17,11 +23,14 @@ the key.
 import os
 import random
 import re
+from datetime import datetime
 
+from modules.assocs import KEY_LINE_RE, formatEntry, parseEntries, segmentIndexAt
 from modules.path import Path
 from packages.database.database import DatabaseType
 
-EDITABLE_KEYS = ["name", "address", "creditor", "country", "siren", "siret", "tva", "color"]
+# shown on invoices -> a change keeps the previous value
+BILLED_KEYS = ["name", "address", "country", "siren", "siret", "tva"]
 
 # same categorical palette used elsewhere for auto-assigned colors (see
 # view_billing.py's pie chart) -- picked from first, falling back to a
@@ -69,23 +78,64 @@ def _write_lines(path, lines):
         f.write("\n".join(lines) + "\n" if lines else "")
 
 
-def _set_key(lines, key, value):
-    """Set (or remove, if value is empty) a 'key:value' line in place;
-    append a new line at the end if the key isn't present yet."""
-    value = (value or "").strip()
+def _load_key(lines, key):
+    """(indexes of the lines of `key`, its [(start | None, value)] oldest first)."""
+    indexes = []
+    inside = False
     for idx, line in enumerate(lines):
         stripped = line.strip()
         if not stripped or stripped.startswith("#"):
             continue
-        k, sep, _ = stripped.partition(":")
-        if sep and k.strip() == key:
-            if value:
-                lines[idx] = f"{key}:{value}"
-            else:
-                del lines[idx]
-            return
-    if value:
-        lines.append(f"{key}:{value}")
+        if KEY_LINE_RE.match(stripped):
+            if indexes:
+                break
+            inside = stripped.partition(":")[0].strip() == key
+        if inside:
+            indexes.append(idx)
+    if not indexes:
+        return [], [(None, "")]
+    return indexes, parseEntries([lines[i] for i in indexes], key)[0].segments()
+
+
+def _save_key(lines, key, indexes, segments):
+    """Rewrite the lines of `key` in place (at the end of the file if it's new)."""
+    position = indexes[0] if indexes else len(lines)
+    for idx in reversed(indexes):
+        del lines[idx]
+    lines[position:position] = formatEntry(key, segments)
+
+
+def _correct_key(lines, key, value):
+    """Replace the value of `key` in effect today, without keeping the old one."""
+    indexes, segments = _load_key(lines, key)
+    i = segmentIndexAt(segments, datetime.now())
+    segments[i] = (segments[i][0], value)
+    _save_key(lines, key, indexes, segments)
+
+
+def _change_key(lines, key, value, since):
+    """Make `value` effective from `since`, keeping the previous values.
+    Raises ValueError if a later change is already in effect."""
+    indexes, segments = _load_key(lines, key)
+    now = datetime.now()
+    later = [start for start, _ in segments if start is not None and since < start <= now]
+    if later:
+        raise ValueError(f"« {key} » a déjà une valeur plus récente, depuis le {max(later):%Y-%m-%d} : "
+                         f"choisir une date à partir de celle-ci")
+
+    i = segmentIndexAt(segments, since)
+    if segments[i][0] == since:
+        segments[i] = (since, value)
+    else:
+        segments.insert(i + 1, (since, value))
+    _save_key(lines, key, indexes, segments)
+
+
+def _same_address(a, b):
+    """True if both addresses only differ by their separators ('|', ',', spaces)."""
+    def flat(s):
+        return re.sub(r"[|,\s]+", " ", s or "").strip()
+    return flat(a) == flat(b)
 
 
 def _normalize_siren(siren):
@@ -113,9 +163,13 @@ def _normalize_ids(siren, siret):
     return siren, siret
 
 
-def update_client(uid, name, address, creditor="", country="", siren="", siret="", tva="", color=""):
+def update_client(uid, name, address, creditor="", country="", siren="", siret="", tva="", color="", since=""):
     """Update an existing client's editable fields. name/address are
-    required; creditor/country/siren/siret/tva/color are optional (blank clears them)."""
+    required; creditor/country/siren/siret/tva/color are optional (blank clears them).
+    since (YYYY-MM-DD): date from which the changed BILLED_KEYS apply, the previous
+    values being kept for older bills; blank = correction, replaces them everywhere."""
+    from packages.database.client import Client
+
     path = client_file_path(uid)
     if not os.path.isfile(path):
         return {"ok": False, "error": "client introuvable"}
@@ -133,17 +187,36 @@ def update_client(uid, name, address, creditor="", country="", siren="", siret="
     except ValueError as e:
         return {"ok": False, "error": str(e)}
 
+    try:
+        since = datetime.strptime(since.strip(), "%Y-%m-%d") if (since or "").strip() else None
+    except ValueError:
+        return {"ok": False, "error": f"date invalide (AAAA-MM-JJ attendu) : {since!r}"}
+
     color = (color or "").strip() or _random_unused_color(exclude_uid=uid)
 
+    # values shown in the form (defaults included), to only write what changed
+    client = Client(os.path.basename(path))
+    current = {"name": client.name, "address": client.address, "country": client.country,
+               "siren": client.siren, "siret": client.siret, "tva": client.tva_number,
+               "creditor": client.creditor, "color": client.color}
+    new = {"name": name, "address": address, "country": (country or "").strip().upper() or "FR",
+           "siren": siren, "siret": siret, "tva": (tva or "").strip(),
+           "creditor": (creditor or "").strip(), "color": color}
+
     lines = _read_lines(path)
-    _set_key(lines, "name", name)
-    _set_key(lines, "address", address)
-    _set_key(lines, "creditor", creditor)
-    _set_key(lines, "country", country)
-    _set_key(lines, "siren", siren)
-    _set_key(lines, "siret", siret)
-    _set_key(lines, "tva", tva)
-    _set_key(lines, "color", color)
+    try:
+        for key in new:
+            old = (current[key] or "").strip()
+            if key in ("siren", "siret"):
+                old = re.sub(r"\s", "", old)
+            if new[key] == old:
+                continue
+            if since is None or key not in BILLED_KEYS or (key == "address" and _same_address(new[key], old)):
+                _correct_key(lines, key, new[key])
+            else:
+                _change_key(lines, key, new[key], since)
+    except ValueError as e:
+        return {"ok": False, "error": str(e)}
 
     _write_lines(path, lines)
     return {"ok": True}

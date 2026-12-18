@@ -30,6 +30,7 @@ for p in db.projects:
             continue
         ht = round(b.getHT(), 2)
         tva = round(b.getTvaTotal(), 2)
+        client = b.getClient()
         ttc = round(b.getTTC(), 2)
         total_ht += ht
         total_tva += tva
@@ -39,7 +40,7 @@ for p in db.projects:
             'date': b.uid,
             'project': p.name,
             'project_uid': p.uid,
-            'client': p.client.name if p.client else '?',
+            'client': client.name if client else '?',
             'period': b.start.strftime('%d/%m/%Y') + ' → ' + b.end.strftime('%d/%m/%Y'),
             'days': b.countDays(),
             'ht': ht,

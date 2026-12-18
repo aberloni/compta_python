@@ -29,7 +29,7 @@ from collections import defaultdict
 
 from packages.database.database import Database
 from packages.database.wiring import Wiring
-from packages.database.project import _parse_taux_entries
+from modules.assocs import describeSegments
 from modules.layout import render_shell
 
 # ─── load ─────────────────────────────────────────────────────────────────────
@@ -139,10 +139,12 @@ all_panel = f"""
 
 # ─── per-project tab ──────────────────────────────────────────────────────────
 
-def history_html(base, dated, fmt):
-    """'base' then 'from YYYY-MM-DD: value' lines, oldest first."""
-    lines = [fmt(base)] if base is not None else []
-    lines += [f'<span class="mono">{dt:%Y-%m-%d}</span> → {fmt(v)}' for dt, v in dated]
+def history_html(p, key, fmt):
+    """Every value of a project key with its period, latest first."""
+    lines = []
+    for period, value in describeSegments(p.assoc.segments(key)):
+        shown = fmt(value) if value else '<span class="empty">—</span>'
+        lines.append(f'{shown} <span class="mono">{period}</span>' if period else shown)
     return "<br>".join(lines) if lines else '<span class="empty">—</span>'
 
 def client_label(uid):
@@ -152,8 +154,6 @@ def client_label(uid):
 def build_project_panel(p):
     s = stats[p.uid]
     client = p.getClient(datetime.now())
-
-    taux_base, taux_dated = _parse_taux_entries(p.assoc.filterKeys("taux"))
 
     cards_html = f"""<div class="cards">
       {card("Client actuel", client.name if client else "?")}
@@ -169,9 +169,9 @@ def build_project_panel(p):
     info_html = f"""<table class="info-table">
       <tbody>
         <tr><td class="info-label">UID</td><td class="mono">{p.uid}</td></tr>
-        <tr><td class="info-label">Client</td><td>{history_html(p.client.uid if p.client else None, p._client_dated, client_label)}</td></tr>
-        <tr><td class="info-label">Taux</td><td>{history_html(taux_base, taux_dated, lambda v: f"{v} €/j")}</td></tr>
-        <tr><td class="info-label">TVA projet</td><td>{p.assoc.filterKey("tva") or '<span class="empty">—</span>'}</td></tr>
+        <tr><td class="info-label">Client</td><td>{history_html(p, "client", client_label)}</td></tr>
+        <tr><td class="info-label">Taux</td><td>{history_html(p, "taux", lambda v: f"{v} €/j")}</td></tr>
+        <tr><td class="info-label">TVA projet</td><td>{history_html(p, "tva", str)}</td></tr>
         <tr><td class="info-label">Couleur</td><td>{swatch(p.color)}<span class="mono">{p.color or ""}</span></td></tr>
         <tr><td class="info-label">Première tâche</td><td>{fmt_date(s['first'])}</td></tr>
         <tr><td class="info-label">Dernière tâche</td><td>{fmt_date(s['last'])}</td></tr>

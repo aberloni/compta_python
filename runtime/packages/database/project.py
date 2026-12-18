@@ -3,64 +3,9 @@ from packages.database.database import Database, DatabaseType
 from packages.database.bill import BillTransaction
 
 from modules.assocs import Assoc
-from modules.system import parseFlexibleDate
 
 from datetime import datetime
 
-
-def _parse_dated_entries(entries):
-    """
-    Generic parser for dated key entries.
-    Returns (base_value: str|None, dated: list[(datetime, str)])
-
-    Formats accepted:
-        key:uid                    → base value (no date)
-        key:2025-06-01=newuid      → value effective from that date
-    """
-    base = None
-    dated = []
-    for e in entries:
-        v = e.value
-        if "=" in v:
-            parts = v.split("=", 1)
-            dt = parseFlexibleDate(parts[0].strip(), use_first_day=True)
-            dated.append((dt, parts[1].strip()))
-        else:
-            base = v
-    dated.sort(key=lambda x: x[0])
-    return base, dated
-
-
-def _resolve_at_date(base, dated, date):
-    """Return the value applicable at `date` from (base, dated) pairs."""
-    result = base
-    for dt, val in dated:
-        if date is None or dt <= date:
-            result = val
-    return result
-
-
-def _parse_taux_entries(entries):
-    """
-    Parse all 'taux' AssocEntry values.
-    Returns (base: int|None, dated: list[(datetime, int)])
-
-    Formats accepted:
-        taux:280               → base rate (no date)
-        taux:2024-06-01=320    → rate effective from that date
-    """
-    base = None
-    dated = []
-    for e in entries:
-        v = e.value
-        if "=" in v:
-            parts = v.split("=", 1)
-            dt = parseFlexibleDate(parts[0].strip(), use_first_day=True)
-            dated.append((dt, int(parts[1].strip())))
-        else:
-            base = int(v)
-    dated.sort(key=lambda x: x[0])
-    return base, dated
 
 class Project:
 
@@ -69,7 +14,6 @@ class Project:
     uid = None
     name = None
     
-    client = None
     bills = None # array
     
     def __init__(self, fileName):
@@ -80,14 +24,6 @@ class Project:
         self.name = self.assoc.filterKey("name")
         self.color = self.assoc.filterKey("color")
 
-        # client history parsed lazily via getClient(date)
-        # self.client kept as shortcut for the base (no-date) client — rétrocompat
-        _client_entries = self.assoc.filterKeys("client")
-        _base_uid, self._client_dated = _parse_dated_entries(_client_entries)
-        self.client = Database.instance.getClient(_base_uid)
-
-        pass
-    
     def dump(self):
         """Print a debug summary of this project's tasks and bills."""
         print("=== dump ===")
@@ -246,68 +182,28 @@ class Project:
 
         return output 
     
+    def getName(self, date=None):
+        """Return the project name in effect at `date` (today if None)."""
+        return self.assoc.at(date).filterKey("name")
+
     def getClient(self, date=None):
-        """
-        Return the Client applicable at `date`.
-        If date is None, returns the base client.
-
-        File formats:
-            client:darjeeling              → base client (rétrocompat)
-            client:2025-06-01=nouveauclient → client effective from that date
-        """
-        if not self._client_dated:
-            return self.client  # simple case, rétrocompat
-
-        uid = _resolve_at_date(
-            self.client.uid if self.client else None,
-            self._client_dated,
-            date
-        )
-        return Database.instance.getClient(uid)
+        """Return the Client in effect at `date` (today if None)."""
+        return Database.instance.getClient(self.assoc.at(date).filterKey("client"))
 
     def getTaux(self, date=None):
-        """
-        Return the daily rate (taux) applicable at `date`.
-        If date is None, returns the base rate (or the latest dated one).
-
-        File formats:
-            taux:280               → base rate, always applicable
-            taux:2024-06-01=320    → rate effective from 2024-06-01
-
-        Multiple taux lines can coexist. The most recent one <= date wins.
-        """
-        entries = self.assoc.filterKeys("taux")
-        base, dated = _parse_taux_entries(entries)
-
-        if not dated:
-            return base  # simple case, rétrocompat
-
-        if date is None:
-            # no date given: use last dated rate, fallback to base
-            return dated[-1][1] if dated else base
-
-        result = base
-        for dt, t in dated:
-            if dt <= date:
-                result = t
-        return result
+        """Return the daily rate (taux) in effect at `date` (today if None)."""
+        taux = self.assoc.at(date).filterKey("taux")
+        return int(taux) if taux else None
 
     def getTauxRange(self, start, end):
         """
         Return sorted list of unique taux applied between start and end datetimes.
         Used for display ("280 → 320 € HT").
         """
-        entries = self.assoc.filterKeys("taux")
-        base, dated = _parse_taux_entries(entries)
-
         from packages.database.bill import _iter_months
         seen = []
         for m in _iter_months(start, end):
-            dt = datetime(m[0], m[1], 1)
-            t = base
-            for d, rate in dated:
-                if d <= dt:
-                    t = rate
+            t = self.getTaux(datetime(m[0], m[1], 1))
             if t not in seen:
                 seen.append(t)
         return seen

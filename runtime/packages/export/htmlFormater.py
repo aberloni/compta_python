@@ -2,9 +2,7 @@ from datetime import datetime
 import calendar
 import os
 
-from modules.assocs import Assoc
-from modules.path import Path
-from packages.database.database import Database, DatabaseType
+from packages.database.database import Database
 
 # ─── template & CSS ───────────────────────────────────────────────────────────
 
@@ -45,10 +43,11 @@ def _line_transaction(type_, label, qty, price):
 
 def generateHtml(project, bill, exportFileName):
 
-    autoe  = Assoc("autoe",   DatabaseType.infos)
-    statics = Assoc("statics", DatabaseType.infos)
-    rib    = Assoc("rib",     DatabaseType.infos)
-    client = bill.getClient()
+    # everything as it was on the bill date, so an old bill can be regenerated identically
+    autoe   = bill.getInfos("autoe")
+    statics = bill.getInfos("statics")
+    rib     = bill.getInfos("rib")
+    client  = bill.getClient()
 
     # ── line items ────────────────────────────────────────────────────────────
     line_items = ""
@@ -139,7 +138,7 @@ def generateHtml(project, bill, exportFileName):
         client_address += f"<br/>TVA : {client.tva_number}"
     html = html.replace("{{client_address}}",    client_address)
     html = html.replace("{{bill_uid}}",          bill.getFullUid())
-    html = html.replace("{{project_name}}",      bill.objet or project.name)
+    html = html.replace("{{project_name}}",      bill.getObjet())
     html = html.replace("{{designation_block}}", designation_block)
     html = html.replace("{{mention_block}}",     mention_block)
     html = html.replace("{{line_items}}",        line_items)

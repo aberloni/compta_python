@@ -101,14 +101,14 @@ def render_tab(bills_slice, year=None):
         by_month[month]["days"] += days
 
         cuid = client.uid if client else "?"
-        by_client[cuid]["name"]  = client.name if client else cuid
+        by_client[cuid]["name"]  = db.getClient(cuid).name if client else cuid
         by_client[cuid]["ht"]   += ht
         by_client[cuid]["ttc"]  += ttc
         by_client[cuid]["days"] += days
         by_client[cuid]["bills"] += 1
 
         by_project[p.uid]["name"]   = p.name
-        by_project[p.uid]["client"] = client.name if client else "?"
+        by_project[p.uid]["client"] = db.getClient(cuid).name if client else "?"
         by_project[p.uid]["ht"]    += ht
         by_project[p.uid]["ttc"]   += ttc
         by_project[p.uid]["days"]  += days
@@ -338,7 +338,7 @@ def render_unbilled(year=None, billed_days=0.0):
         estimated_ht = days * taux
 
         months_str = ", ".join(sorted({t.date.strftime("%Y-%m") for t in unbilled}))
-        client = p.getClient()
+        client = p.getClient(unbilled[-1].date)
 
         unbilled_rows += f"""<tr>
           <td>{p.name}</td>
